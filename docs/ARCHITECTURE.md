@@ -1,130 +1,95 @@
 # Symbiotic Unified Architecture
 
-Symbiotic is an Android-first, multi-host local AI orchestration client and core protocol layer designed so **Voicebox**, **Open Notebook**, **ComfyUI**, **AIRI**, **Xybrid**, **Sophon-Realtime**, **LocAvatar**, and **StreamingSwap** work together through one clean core layer with **minimal-to-zero upstream modifications**—while allowing deep custom pipelines where needed.
+Symbiotic merges two layers into one minimal, rock-solid Android-first core:
+1. **The 8-Service Local AI Mesh** (`Voicebox`, `Open Notebook`, `ComfyUI`, `AIRI`, `Xybrid`, `Sophon-Realtime`, `LocAvatar`, `StreamingSwap`) via 6 capability contracts and zero-modification adapters.
+2. **The One-Writer Beat Editor & Single-Composition Media3 Engine** (`WeftCut` one-writer + snapshots + roles, `FableCut` sheets + revision-checked patch commands + gesture table, `Scarlet` per-change Before/After Keep/Revise/Reject, and Media3 `1.12.0-rc02` `CompositionPlayer` + `Transformer`).
 
 ---
 
-## 1. Architectural Thesis: Why One Core Layer Makes All 8 Projects Composable
+## 1. Architectural Decision & Empirical Media3 Verdict (Pixel 11 Pro XL · Android 17)
 
-Every project in this ecosystem exposes a clean, self-contained local interface, yet each speaks a slightly different transport and schema (OpenAI-compat REST, FastAPI + SurrealDB REST, ComfyUI Graph + WebSocket, Eventa + SuperJSON WebSocket, Rust/ONNX in-process FFI, OpenAI Realtime / GPT-Live WebSocket, WebRTC SDP + HTTP control).
+**Decision: Support full Beat Cutaways + PiP B-roll + Music Bed in ONE Media3 `Composition` (`CompositionPlayer` + `Transformer`) with ZERO ExoPlayer fallback, while keeping role-based phone UX (no track headers, 100% clip width).**
 
-Rather than writing $O(N^2)$ pairwise glue or forking 8 upstream repos, Symbiotic defines **one thin, strongly-typed Core Layer** composed of:
+Why we rejected BOTH the artificial 1-sequence ban AND the ExoPlayer preview fallback after reading Media3 `1.12.0-rc02` source code and running the live hardware spike (`Media3RenderSpikeTest`) on **Pixel 11 Pro XL (Android 17, API 37)**:
 
-1. **6 Orthogonal Capability Contracts (`:core:contracts`)** — pure Kotlin/JVM interfaces decoupled from Android UI and vendor wire formats.
-2. **4 Transport Primitives (`:core:transport`)** — unified Ktor 3 + OkHttp 5 HTTP/Multipart, Server-Sent Events (SSE), WebSocket (JSON + binary frames), and WebRTC signaling/local FFI bridges.
-3. **1 Persisted Mesh Registry, Live Prober & Policy Router (`:core:registry`)** — tracks every node's real URL (Tailscale MagicDNS, LAN IP, or `127.0.0.1` via `adb reverse`), optional auth token, measured health/latency/accelerator state, and routes capability calls across hosts or on-device fallback.
-4. **Thin Per-Project Adapters (`:adapter:*`)** — isolate each project's exact upstream wire protocol so **zero upstream patches are required** for the first 7 projects.
+| Claim / Unknown | Source Code + Hardware Finding (Media3 `1.12.0-rc02` on Pixel 11 Pro XL) | Architecture Decision |
+|---|---|---|
+| Multiple audio sequences (Voice + Music Bed) | `DefaultAudioMixer` mixes multiple audio sequences natively in both `CompositionPlayer` and `Transformer`. Verified with 4-beat voice + `GainAudioProcessor` music bed in `fourBeatCutawayAndMusicBedPreviewMatchesExport` (PASS). | **Supported natively** — zero fallback. |
+| Multiple video sequences (PiP B-roll over Anchor) | `MultipleInputVideoGraph.Factory()` + `SymbioticVideoCompositorSettings` (`inputId = 0` top PiP with `alpha = 0f` in gaps, `inputId = 1` primary video) renders identical blended pixels in `CompositionPlayer` and `Transformer`. Verified in `multiSequencePipAndMusicBedPreviewMatchesExportAndSurvivesPostEosReplay` (PASS). | **Supported natively** — zero fallback. |
+| `DefaultVideoCompositor.isInputEnded` EOS bug | Confirmed still present in `1.12.0-rc02` (`DefaultVideoCompositor.java:158,194`). Once EOS fires, reusing the same compositor throws `IllegalStateException`. | Solved in 25 lines via `EndOfInputWatchingVideoGraphFactory` recycling `CompositionPlayer` inside `Media3PreviewEngine`. |
+| Multi-video mid-stream `seekTo` stall | Observed empirically on Pixel 11 Pro XL: raw `CompositionPlayer.seekTo()` across 2-video sequence item boundaries stalled `MultipleInputVideoGraph`. | Solved cleanly in `Media3PreviewEngine.seekTo()` by reloading `CompositionPlayer` at `startPositionMs` when `requiresMultiInputVideoGraph == true`. Verified live seek + EOS replay (PASS). |
+| ExoPlayer + Compose-overlay fallback | Creates a second renderer that diverges from `Transformer` export. Completely unnecessary because `CompositionPlayer` passes preview-vs-export RGB parity for single-video, multi-video PiP, and multi-audio music bed. | **Deleted / banned.** One `Composition` drives both preview and export. |
+| Narrow phone width (360–412 dp) | Track header columns steal 12–31% of screen width. | **Role-based UI (`Anchor`, `B-roll`, `PiP`, `Overlays`, `Music`, `Captions`)** + full-width Clipper sheet with zero track headers. |
+
+---
+
+## 2. Unified End-to-End Data Flow
 
 ```mermaid
 flowchart TB
-    subgraph Phone["Android Phone (Pixel / Android 17 · API 37 · Jetpack Compose + Navigation 3)"]
-        UI["Symbiotic UI (:app)<br/>Mesh Hub · Triad Workspaces · Phone & Frontier Controls"]
-        Store["DataStore Preferences<br/>Persisted Node URLs, Tokens & Policies"]
-        Audio["Native Android Hardware I/O<br/>AudioRecord · AudioTrack · Camera · WebRTC"]
-        Registry["Core Mesh Registry & Orchestrator (:core:registry)<br/>Live Prober · Capability Router · Cross-Service Pipelines"]
-        Contracts["6 Core Capability Contracts (:core:contracts)<br/>SpeechSynth · SpeechRec · Knowledge · MediaGraph · RealtimeDuplex · VideoAvatar"]
-        Transport["Unified Transport (:core:transport)<br/>Ktor 3 + OkHttp 5 (HTTP · Multipart · SSE · WS)"]
-        Xybrid["On-Device Adapter (:adapter:xybrid)<br/>Xybrid Rust + ONNX Runtime FFI (Offline)"]
+    subgraph Inputs["3 Mutation Inputs -> 1 Writer"]
+        UI["Screen Edits (:app)<br/>Script · Look Layers · Clipper Gestures"]
+        LLM["LLM Command Batches<br/>Open Notebook · AIRI · Xybrid · Sophon"]
+        JOBS["Finished Generation Jobs<br/>Voicebox (voice) · ComfyUI (B-roll/PiP) · LocAvatar (anchor)"]
     end
 
-    subgraph Phase1["Phase 1 — Core Triad (Mac / Linux / GPU Host)"]
-        VB["Voicebox (:17493)<br/>/v1/audio/speech · /v1/audio/transcriptions · /profiles · /events/speak"]
-        ON["Open Notebook (:5055)<br/>/api/notebooks · /api/sources · /api/search · /api/chat · /api/podcasts"]
-        CUI["ComfyUI (:8188)<br/>/prompt · /queue · /history · /view · /system_stats · WS /ws"]
+    subgraph Domain["Pure JVM Core Domain (:core:domain · zero Android/Media3 imports)"]
+        STORE["ProjectStore (One Writer)<br/>Revision Check · Atomic Batches · Snapshots · Undo/Redo · Command Log"]
+        REVIEW["Scarlet PendingChangeBatch<br/>Before / After · Keep / Revise / Reject"]
+        COMPILE["CompositionCompiler.compile()<br/>Pure CompositionSpec (Primary Video · Optional PiP · Voice · Optional MusicBed)"]
     end
 
-    subgraph Phase2["Phase 2 — Companion Bus"]
-        AIRI["AIRI server-runtime (:6121)<br/>WS /ws (Eventa + SuperJSON)"]
+    subgraph Engine["Isolated Render Engine (:engine:media3 · Media3 1.12.0-rc02)"]
+        BUILD["Media3CompositionBuilder<br/>ONE Media3 Composition"]
+        PREV["Media3PreviewEngine (PreviewEngine)<br/>CompositionPlayer + MultipleInputVideoGraph + EOS/Seek Recycle"]
+        EXP["Media3ExportEngine<br/>Transformer -> H.264 / AAC MP4"]
     end
 
-    subgraph Phase3["Phase 3 — Frontier Experiments (Matched Hardware)"]
-        SOPHON["Sophon-Realtime (:8780)<br/>WS /v1/realtime · /v1/live/sessions · /v1/live/frames"]
-        LOC["LocAvatar (:8894)<br/>/api/avatar-live/status · /offer (WebRTC) · /portrait · /voice"]
-        SWAP["StreamingSwap (Pending Release)<br/>VideoFrameTransform Worker Contract"]
-    end
-
-    UI --> Registry
-    Store --> Registry
-    UI --> Audio
-    Registry --> Contracts
-    Contracts --> Transport
-    Contracts --> Xybrid
-
-    Transport -->|":adapter:voicebox"| VB
-    Transport -->|":adapter:opennotebook"| ON
-    Transport -->|":adapter:comfyui"| CUI
-    Transport -->|":adapter:airi"| AIRI
-    Transport -->|":adapter:frontier"| SOPHON
-    Transport -->|":adapter:frontier"| LOC
-    Transport -.->|":adapter:frontier (pending code)"| SWAP
+    UI --> STORE
+    LLM --> REVIEW
+    REVIEW -->|"Keep (1 undo step)"| STORE
+    JOBS --> STORE
+    STORE --> COMPILE
+    COMPILE --> BUILD
+    BUILD --> PREV
+    BUILD --> EXP
 ```
 
 ---
 
-## 2. Complete Upstream Protocol & Integration Matrix
+## 3. Complete 8-Project Upstream Protocol & Role Matrix
 
-| Rollout Phase | Project | Default Port & Transport | Health / Discovery Probes | Core Upstream Endpoints | Upstream Changes Needed |
+| Rollout Phase | Project | Default Port & Transport | Core Upstream Endpoints | Role in Symbiotic `ProjectStore` | Upstream Changes Needed |
 |---|---|---|---|---|---|
-| **Phase 1: Core Triad** | **Voicebox** (`jamiepine/voicebox`) | `:17493` HTTP + Multipart + SSE | `GET /health`, `GET /.well-known/voicebox`, `GET /engines` | `GET /v1/audio/voices`, `GET /profiles`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /speak`, `GET /events/speak` | **None** (enable LAN/Tailscale host allowance for Voicebox 0.7 DNS-rebinding guard when non-loopback) |
-| **Phase 1: Core Triad** | **Open Notebook** (`lfnovo/open-notebook`) | `:5055` HTTP + SSE + Bearer | `GET /health`, `GET /api/config`, `GET /api/capabilities`, `GET /api/auth/status` | `GET/POST /api/notebooks`, `GET/POST /api/sources`, `POST /api/search`, `POST /api/chat`, `GET/POST /api/podcasts`, `GET /api/commands` | **None** (OpenAI-compatible TTS/STT provider config can point straight at Voicebox `:17493/v1`) |
-| **Phase 1: Core Triad** | **ComfyUI** (`Comfy-Org/ComfyUI`) | `:8188` HTTP + WebSocket | `GET /system_stats`, `GET /features`, `GET /queue` | `POST /prompt`, `GET /history/{prompt_id}`, `GET /api/jobs`, `POST /api/jobs/{id}/cancel`, `POST /upload/image`, `GET /view`, `POST /interrupt`, `WS /ws?clientId={uuid}` | **None** |
-| **Phase 2: Phone Interface** | **AIRI** (`moeru-ai/airi`) | `:6121` WebSocket | TCP/WS handshake to `/ws` (`@proj-airi/server-shared` event bus) | Eventa + SuperJSON frames: `input:text`, `output:gen-ai:chat:*`, `modules:channel-server` presence | **None** (Symbiotic phone acts as a native Kotlin peer on the AIRI bus) |
-| **Phase 2: Phone Interface** | **Xybrid** (`xybrid-ai/xybrid`) | In-process native Rust FFI (`ai.xybrid:xybrid-kotlin`, `minSdk 29`) | Runtime init + local cached model registry check | `Xybrid.init(context)` -> `Xybrid.model(id).load()` -> `model.runAsync(Envelope)` (TTS/ASR/LLM/embeddings) | **None** (embedded via `:adapter:xybrid` AAR; offline capability provider) |
-| **Phase 3: Frontier** | **Sophon-Realtime** (`adventists-ai/sophon-realtime`) | `:8780` Live Gateway WS / `:8000` Engine | `GET /health` on `:8780` | `WS /v1/realtime` (OpenAI Realtime), `WS /v1/live/sessions` (GPT-Live), `WS /v1/live/frames` (camera), `POST /v1/chat/completions` | **None** |
-| **Phase 3: Frontier** | **LocAvatar** (`locraftapp/locavatar`) | `:8894` HTTP + WebRTC (`aiortc`) + SSE | `GET /api/avatar-live/status` | `POST /api/avatar-live/offer` (WebRTC SDP), `GET /api/avatar-live/stream`, `POST /api/avatar-live/portrait`, `POST /api/avatar-live/engine`, `POST /api/avatar-live/voice`, `POST /api/avatar-live/voice/clone` | **None** |
-| **Phase 3: Frontier** | **StreamingSwap** (`aim-uofa/StreamingSwap`) | Research / pending public inference code | Honest `ResearchPending` status until weights & inference server exist | Pluggable `VideoFrameTransform` contract (`POST /transform/session`, binary WS/WebRTC frame loop) | **Thin Python/CUDA worker wrapper** once upstream releases weights & inference code |
+| **Phase 1: Core Triad** | **Voicebox** (`jamiepine/voicebox`) | `:17493` HTTP + Multipart + SSE | `GET /health`, `GET /.well-known/voicebox`, `GET /v1/audio/voices`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `GET /events/speak` | Produces beat `voice: MediaRef` (`SetBeatVoice`) and transcribes dictation | **None** |
+| **Phase 1: Core Triad** | **Open Notebook** (`lfnovo/open-notebook`) | `:5055` HTTP + SSE + Bearer | `GET /health`, `GET /api/config`, `GET /api/capabilities`, `/api/notebooks`, `/api/sources`, `/api/search`, `/api/chat`, `/api/podcasts` | Research knowledge store + LLM command batch generator (`PendingChangeBatch`) | **None** |
+| **Phase 1: Core Triad** | **ComfyUI** (`Comfy-Org/ComfyUI`) | `:8188` HTTP + WebSocket | `GET /system_stats`, `GET /queue`, `POST /prompt`, `GET /history/{id}`, `POST /upload/image`, `GET /view`, `POST /interrupt`, `WS /ws` | Generates beat `cutaways`, `pipClips`, and anchor backdrops (`AddCutaway` / `AddPipClip`) | **None** |
+| **Phase 2: Phone Interface** | **AIRI** (`moeru-ai/airi`) | `:6121` WebSocket | `WS /ws` (`@proj-airi/server-shared` Eventa + SuperJSON) | Live companion voice/text event bus | **None** |
+| **Phase 2: Phone Interface** | **Xybrid** (`xybrid-ai/xybrid`) | In-process Rust + ONNX FFI (`ai.xybrid:xybrid-kotlin:0.23.0`) | `Xybrid.init()`, `extractedModelIdsAsync()`, `Xybrid.model(id).load().run()` | Offline on-device TTS/ASR/LLM when host is unreachable | **None** |
+| **Phase 3: Frontier** | **Sophon-Realtime** (`adventists-ai/sophon-realtime`) | `:8780` Live Gateway WS | `GET /health`, `WS /v1/realtime`, `WS /v1/live/sessions`, `WS /v1/live/frames` | Interruptible full-duplex voice (`mac_v2` MLX ~23 GB or CUDA) | **None** |
+| **Phase 3: Frontier** | **LocAvatar** (`locraftapp/locavatar`) | `:8894` HTTP + WebRTC (`aiortc`) | `GET /api/avatar-live/status`, `POST /api/avatar-live/offer`, `/portrait`, `/engine`, `/voice` | Generates lip-synced `anchor: MediaRef` / live video avatar (`SetBeatAnchor`) | **None** |
+| **Phase 3: Frontier** | **StreamingSwap** (`aim-uofa/StreamingSwap`) | Research / pending code release | Honest `ResearchPending` until weights/inference code ship; custom worker `/health` probe ready | Future `VideoFrameTransformCapability` worker on RTX 4090 | Thin worker wrapper once released |
 
 ---
 
-## 3. The 6 Orthogonal Capability Contracts (`:core:contracts`)
+## 4. Gradle Module Architecture & Clean Boundaries
 
-1. **`SpeechSynthesisCapability`** — Implemented by **Voicebox** (remote studio/cloned voices) and **Xybrid** (on-device offline ONNX/Rust). Normalizes voice discovery (`listVoices()`) and audio synthesis (`synthesize(SynthesisRequest): AudioPayload`).
-2. **`SpeechRecognitionCapability`** — Implemented by **Voicebox** (Whisper server via `/v1/audio/transcriptions`) and **Xybrid** (on-device ASR). Normalizes WAV/audio upload -> `Transcript(text, language, segments)`.
-3. **`KnowledgeCapability`** — Implemented by **Open Notebook**. Normalizes notebook listing/creation, source ingestion (text/transcript/URL), hybrid semantic/full-text search, and research chat.
-4. **`MediaGraphCapability`** — Implemented by **ComfyUI**. Normalizes node-graph prompt submission (`submitWorkflow`), live WebSocket execution stream (`observeExecution`), queue/system stats inspection, asset upload/fetch, and cancellation/interrupt.
-5. **`RealtimeDuplexCapability`** — Implemented by **Sophon-Realtime** and **AIRI**. Normalizes bidirectional low-latency sessions (`connectSession`), barge-in interruption, text/audio event streams, and optional camera frame injection.
-6. **`VideoAvatarCapability`** — Implemented by **LocAvatar** (WebRTC SDP offer/answer + portrait/engine/voice control) and defines the `VideoFrameTransformCapability` extension point for **StreamingSwap**.
-
----
-
-## 4. Zero-Modification Cross-Service Orchestration Pipelines
-
-Because every adapter converts its native response into canonical `:core:contracts` artifacts (`AudioPayload`, `Transcript`, `NotebookSummary`, `MediaArtifactRef`), `:core:registry`'s `SymbioticOrchestrator` composes them on the phone without patching any server:
-
-1. **Dictate-to-Notebook (`Voicebox -> Open Notebook`)**: Record mic audio on Android -> transcribe via Voicebox (`POST /v1/audio/transcriptions`) or offline Xybrid -> ingest transcript directly as a source note into a selected Open Notebook (`POST /api/sources`).
-2. **Research-to-Speech (`Open Notebook -> Voicebox`)**: Search or query an Open Notebook -> speak the answer through any Voicebox voice profile (`POST /v1/audio/speech`) -> play directly on Android `AudioTrack`.
-3. **Notebook-to-Visual (`Open Notebook -> ComfyUI`)**: Take a research snippet/prompt from Open Notebook -> dispatch a ComfyUI workflow graph (`POST /prompt`) -> track live sampling steps over `WS /ws` -> render output from `GET /view`.
-4. **Portrait-to-Avatar (`ComfyUI -> LocAvatar`)**: Fetch a rendered PNG from ComfyUI `GET /view` -> upload directly to LocAvatar `POST /api/avatar-live/portrait` -> establish WebRTC session via `POST /api/avatar-live/offer`.
-5. **Online/Offline Continuity (`Host Nodes <-> Xybrid`)**: The `CapabilityRouter` selects the active host node when reachable and falls back to `Xybrid` on-device only when explicitly enabled and an actual model is cached locally.
-
----
-
-## 5. Multi-Host Topology & Hardware Placement
-
-Each service node stores its own independent `baseUrl` and optional `authToken` in Android **DataStore**. This allows mixing heterogeneous machines simultaneously over **Tailscale**, **LAN**, or **USB `adb reverse`**:
-
-- **Apple Silicon 128 GB Unified Memory Mac** (e.g., `http://<tailscale-host>:<port>`): Runs **Voicebox** (MLX), **Open Notebook** (FastAPI + SurrealDB), **ComfyUI** (MPS), **AIRI**, **Sophon-Realtime v2** (`mac_v2` MLX, ~23 GB), and **LocAvatar** (`run-mlx-demo.sh`, 24 GB+ unified memory).
-- **NVIDIA RTX 4090 / 5090 Workstation** (optional split host): Runs high-FPS **ComfyUI** (CUDA), **LocAvatar** (`vidu_live.py` CUDA/FP8, 25–40 fps), **Sophon-Realtime** (vLLM-Omni), and future **StreamingSwap** (~20 fps RTX 4090).
-- **Android Phone (Pixel 11 Pro XL · Android 17)**: Runs the **Symbiotic** native Compose client, mic/speaker/camera I/O, WebRTC receiver, and **Xybrid** offline Rust/ONNX inference.
-
----
-
-## 6. Gradle Module Graph & Bleeding-Edge Android Stack
-
-| Layer | Module | Tech Stack |
+| Layer | Module | Dependencies & Boundary Rules |
 |---|---|---|
-| Core Contracts | `:core:contracts` | Pure Kotlin JVM (21), `kotlinx-serialization` 1.13, `kotlinx-coroutines` 1.11 |
-| Core Transport | `:core:transport` | Ktor Client 3.6.3 (OkHttp 5.5.1 engine, ContentNegotiation, WebSockets, SSE) |
-| Core Registry | `:core:registry` | Multi-node mesh state, concurrent health probing, capability router, cross-service orchestrator |
-| Phase 1 Adapters | `:adapter:voicebox`, `:adapter:opennotebook`, `:adapter:comfyui` | Full live wire implementations + Ktor MockEngine unit test suites |
-| Phase 2 Adapters | `:adapter:airi`, `:adapter:xybrid` | AIRI WebSocket event bus + real `ai.xybrid:xybrid-kotlin` Android AAR (`minSdk 29`) |
-| Phase 3 Adapters | `:adapter:frontier` | Sophon-Realtime WS/Health, LocAvatar WebRTC signaling/control, honest StreamingSwap contract |
-| Android App | `:app` | AGP 9.5.3 (built-in Kotlin), Gradle 9.9.4, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 29`, Compose BOM `2026.12.00`, Material 3, Navigation 3 `1.2.2`, DataStore `1.3.0` |
+| Pure Domain | `:core:domain` | Pure Kotlin JVM (21), `kotlinx-serialization` 1.13, `kotlinx-coroutines` 1.11. **Zero Android or Media3 imports.** Holds `Project`, `Beat`, `ProjectCommand`, `ProjectStore`, `PendingChangeBatch`, `CompositionCompiler`. |
+| Core Contracts | `:core:contracts` | Pure Kotlin JVM (21). 6 capability interfaces (`SpeechSynthesis`, `SpeechRecognition`, `Knowledge`, `MediaGraph`, `RealtimeDuplex`, `VideoAvatar` + `VideoFrameTransform`). |
+| Core Transport | `:core:transport` | Pure Kotlin JVM (21). Ktor 3.6.3 + OkHttp 5.5.1 (HTTP/2, Multipart, SSE, WebSockets). |
+| Core Registry | `:core:registry` | Pure Kotlin JVM (21). Multi-host node configs, live health prober, routing policy, cross-service pipelines (`SymbioticOrchestrator`). |
+| Render Engine | `:engine:media3` | Android library (API `37.2`, `minSdk 29`). Pins Media3 `1.12.0-rc02`. Exposes `PreviewEngine` & `Media3ExportEngine` so Media3 `@ExperimentalApi` stays isolated in one module. |
+| Service Adapters | `:adapter:voicebox`, `:adapter:opennotebook`, `:adapter:comfyui`, `:adapter:airi`, `:adapter:xybrid`, `:adapter:frontier` | Thin wire adapters + Ktor MockEngine unit test suites + real `ai.xybrid:xybrid-kotlin:0.23.0` native ARM64 AAR. |
+| Android App | `:app` | AGP `9.5.3` (built-in Kotlin), Gradle `9.9.4`, Kotlin `2.5.0`, API `37.2`, Compose BOM `2026.12.00`, Navigation 3 `1.2.2`, DataStore `1.3.0`. |
 
 ---
 
-## 7. Non-Negotiable Ground-Truth Invariants
+## 5. Build Phases & Exit Tests
 
-- **Zero Fabricated Telemetry**: If a service is unreachable, unconfigured, or returns an HTTP error, the UI surfaces the exact status (`Unreachable`, HTTP status code, or error text) and never synthesizes fake latency, fake VRAM, fake voices, or fake success banners.
-- **No Unbacked Controls**: Every saved endpoint, token, enabled toggle, voice selection, or routing policy persists via DataStore and drives real network/runtime calls.
-- **Honest Frontier Status**: StreamingSwap explicitly displays `Research Pending (Upstream Code Unavailable)` until inference code and weights are published—never wired to a stubbed fake swapper.
+1. **Phase 1 — Media3 Render Spike (PASSED on Pixel 11 Pro XL · Android 17)**: `Media3RenderSpikeTest` verifies 4-beat cutaways + Voice + Music Bed AND 2-video PiP + Voice + Music Bed have RGB pixel parity between `CompositionPlayer` and `Transformer`, live multi-video seek works without stalling, and post-EOS replay works without crashing.
+2. **Phase 2 — One-Writer Document & Store (IMPLEMENTED & UNIT-TESTED)**: `ProjectStoreAndCompilerTest` verifies revision rejection, whole-batch atomicity, command-log deterministic replay, undo/redo, and Scarlet `PendingChangeBatch` atomic keep/undo.
+3. **Phase 3 — Look Surface without Tracks**: Beat rundown strip, role-based layer list (`Anchor`, `B-roll`, `PiP`, `Overlays`, `Music`, `Captions`), same-height sheets so preview never moves, contextual bottom action bar.
+4. **Phase 4 — Full-Width Clipper**: Fixed center playhead, trim grips with haptic ticks, touch gesture constants (9 px slop, 430 ms long press, 320 ms double tap, 46 px edge auto-scroll).
+5. **Phase 5 — Live AI Change Review + Core Triad Generation**: Open Notebook / Voicebox / ComfyUI / LocAvatar jobs dispatch directly to `ProjectStore` and `PendingChangeBatch` (Before / After / Keep / Revise / Reject).
