@@ -1,0 +1,63 @@
+package ai.symbiotic.adapter.comfyui
+
+import ai.symbiotic.core.contracts.ServiceKind
+import ai.symbiotic.core.contracts.ServiceNodeConfig
+import ai.symbiotic.core.contracts.ServiceReachability
+import ai.symbiotic.core.transport.SymbioticTransport
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ComfyUiAdapterTest {
+
+  @Test
+  fun probeSubmitAndHistoryFetchWorkAgainstUpstreamSchema() = runTest {
+    val engine = MockEngine { request ->
+      when (request.url.encodedPath) {
+        "/system_stats" -> respond(
+          content = """{"system":{"comfyui_version":"0.3.40"},"devices":[{"name":"Apple M4 Max","vram_total":137438953472}]}""",
+          status = HttpStatusCode.OK,
+          headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        )
+        "/queue" -> respond(
+          content = """{"queue_running":[["run1"]],"queue_pending":[]}""",
+          status = HttpStatusCode.OK,
+          headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        )
+        "/prompt" -> respond(
+          content = """{"prompt_id":"p-123","number":1}""",
+          status = HttpStatusCode.OK,
+          headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        )
+        "/history/p-123" -> respond(
+          content = """{"p-123":{"outputs":{"9":{"images":[{"filename":"portrait_00001.png","subfolder":"","type":"output"}]}}}}""",
+          status = HttpStatusCode.OK,
+          headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        )
+        else -> respond("", HttpStatusCode.NotFound)
+      }
+    }
+    val adapter = ComfyUiAdapter(SymbioticTransport.createHttpClient(engine))
+    val cfg = ServiceNodeConfig(ServiceKind.COMFY_UI, "http://127.0.0.1:8188")
+
+    val health = adapter.probe(cfg)
+    assertEquals(ServiceReachability.ONLINE, health.reachability)
+    assertEquals("0.3.40", health.version)
+    assertTrue(health.accelerator.orEmpty().contains("Apple M4 Max"))
+
+    val sub = adapter.submitWorkflow(cfg, """{"3":{"class_type":"KSampler"}}""", clientId = "sym-1")
+    assertEquals("p-123", sub.promptId)
+
+    val outputs = adapter.fetchHistoryOutputs(cfg, "p-123")
+    assertEquals(1, outputs.size)
+    assertEquals("portrait_00001.png", outputs[0].filename)
+    assertTrue(outputs[0].viewUrl.contains("/view?filename=portrait_00001.png"))
+  }
+}
