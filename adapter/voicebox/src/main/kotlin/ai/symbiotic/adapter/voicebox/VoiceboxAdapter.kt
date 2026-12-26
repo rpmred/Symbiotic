@@ -91,7 +91,7 @@ class VoiceboxAdapter(
           if (wkJson["openai"] != null || wkJson["routes"] != null) capabilities += "OpenAI /v1 audio"
           if (wkJson["mcp"] != null) capabilities += "MCP server"
         }
-      }
+      }.getOrNull()
       if (modelLoaded) {
         capabilities += "Model loaded${modelSize?.let { " ($it)" } ?: ""}"
       }

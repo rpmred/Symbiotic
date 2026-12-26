@@ -76,7 +76,7 @@ class OpenNotebookAdapter(
           val obj = SymbioticJson.instance.parseToJsonElement(cfgResp.bodyAsText()).jsonObject
           version = obj["version"]?.jsonPrimitive?.contentOrNull
         }
-      }
+      }.getOrNull()
 
       runCatching {
         val capResp = httpClient.get(EndpointUrls.joinPath(base, "/api/capabilities")) {
@@ -98,7 +98,7 @@ class OpenNotebookAdapter(
           if (capObj["docling_available"]?.jsonPrimitive?.booleanOrNull == true) discovered += "Docling"
           if (capObj["crawl4ai_available"]?.jsonPrimitive?.booleanOrNull == true) discovered += "Crawl4AI"
         }
-      }
+      }.getOrNull()
 
       ServiceHealth(
         kind = kind,
