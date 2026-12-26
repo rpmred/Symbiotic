@@ -1,0 +1,118 @@
+package ai.symbiotic.core.registry
+
+import ai.symbiotic.core.contracts.AudioPayload
+import ai.symbiotic.core.contracts.KnowledgeCapability
+import ai.symbiotic.core.contracts.KnowledgeSearchHit
+import ai.symbiotic.core.contracts.NotebookSummary
+import ai.symbiotic.core.contracts.RoutingPolicy
+import ai.symbiotic.core.contracts.ServiceHealth
+import ai.symbiotic.core.contracts.ServiceKind
+import ai.symbiotic.core.contracts.ServiceNodeConfig
+import ai.symbiotic.core.contracts.ServiceReachability
+import ai.symbiotic.core.contracts.SourceIngestRequest
+import ai.symbiotic.core.contracts.SourceSummary
+import ai.symbiotic.core.contracts.SpeechRecognitionCapability
+import ai.symbiotic.core.contracts.SpeechSynthesisCapability
+import ai.symbiotic.core.contracts.SpeechSynthesisRequest
+import ai.symbiotic.core.contracts.TranscriptResult
+import ai.symbiotic.core.contracts.VoiceDescriptor
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SymbioticOrchestratorTest {
+
+  @Test
+  fun dictateToNotebookComposesVoiceboxAndOpenNotebook() = runTest {
+    val ingested = mutableListOf<SourceIngestRequest>()
+    val fakeVoicebox = object : SpeechSynthesisCapability, SpeechRecognitionCapability {
+      override val kind = ServiceKind.VOICEBOX
+      override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.ONLINE)
+      override suspend fun listVoices(config: ServiceNodeConfig) = listOf(VoiceDescriptor("v1", "Studio", kind))
+      override suspend fun synthesize(config: ServiceNodeConfig, request: SpeechSynthesisRequest) =
+        AudioPayload(byteArrayOf(7, 8, 9), "audio/wav", 24000, kind, request.voiceId)
+      override suspend fun transcribe(
+        config: ServiceNodeConfig,
+        audioBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        language: String?,
+        model: String?,
+      ) = TranscriptResult(text = "Architecture notes from field walk", language = "en", provider = kind)
+    }
+    val fakeNotebook = object : KnowledgeCapability {
+      override val kind = ServiceKind.OPEN_NOTEBOOK
+      override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.ONLINE)
+      override suspend fun listNotebooks(config: ServiceNodeConfig) = listOf(NotebookSummary("nb:1", "Core"))
+      override suspend fun createNotebook(config: ServiceNodeConfig, name: String, description: String) =
+        NotebookSummary("nb:2", name, description)
+      override suspend fun addSource(config: ServiceNodeConfig, request: SourceIngestRequest): SourceSummary {
+        ingested += request
+        return SourceSummary("src:1", request.title, "queued")
+      }
+      override suspend fun search(config: ServiceNodeConfig, query: String, limit: Int) =
+        listOf(KnowledgeSearchHit("src:1", "Core", "Unified architecture summary", 0.99))
+    }
+
+    val registry = ServiceMeshRegistry(listOf(fakeVoicebox, fakeNotebook))
+    val orchestrator = SymbioticOrchestrator(registry)
+
+    val result = orchestrator.dictateToNotebook(
+      audioBytes = byteArrayOf(1, 2, 3),
+      notebookId = "nb:1",
+      title = "Walk Memo",
+    )
+    assertEquals("Architecture notes from field walk", result.transcript.text)
+    assertEquals("src:1", result.ingestedSource.id)
+    assertEquals(1, ingested.size)
+    assertEquals("nb:1", ingested[0].notebookId)
+
+    val speech = orchestrator.researchToSpeech(query = "architecture", voiceId = "v1")
+    assertEquals(1, speech.hitCount)
+    assertEquals(ServiceKind.VOICEBOX, speech.audio.provider)
+    assertTrue(speech.synthesizedText.contains("Unified architecture summary"))
+  }
+
+  @Test
+  fun sharedHostRewritesAllRemoteServicesOnly() {
+    val registry = ServiceMeshRegistry(emptyList())
+    registry.applySharedHost("studio.example.ts.net")
+
+    assertEquals("http://studio.example.ts.net:17493", registry.configFor(ServiceKind.VOICEBOX).baseUrl)
+    assertEquals("http://studio.example.ts.net:5055", registry.configFor(ServiceKind.OPEN_NOTEBOOK).baseUrl)
+    assertEquals("http://studio.example.ts.net:8188", registry.configFor(ServiceKind.COMFY_UI).baseUrl)
+    assertEquals("http://studio.example.ts.net:8780", registry.configFor(ServiceKind.SOPHON_REALTIME).baseUrl)
+    assertEquals("http://studio.example.ts.net:8894", registry.configFor(ServiceKind.LOCAVATAR).baseUrl)
+    assertEquals("", registry.configFor(ServiceKind.XYBRID).baseUrl)
+    assertEquals("", registry.configFor(ServiceKind.STREAMING_SWAP).baseUrl)
+  }
+
+  @Test
+  fun routingFallsBackToXybridOnlyWhenReady() = runTest {
+    val failingVoicebox = object : SpeechSynthesisCapability {
+      override val kind = ServiceKind.VOICEBOX
+      override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.UNREACHABLE)
+      override suspend fun listVoices(config: ServiceNodeConfig) = emptyList<VoiceDescriptor>()
+      override suspend fun synthesize(config: ServiceNodeConfig, request: SpeechSynthesisRequest): AudioPayload =
+        error("Host offline")
+    }
+    val readyXybrid = object : SpeechSynthesisCapability {
+      override val kind = ServiceKind.XYBRID
+      override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.ON_DEVICE_READY)
+      override suspend fun listVoices(config: ServiceNodeConfig) = listOf(VoiceDescriptor("local", "Local", kind))
+      override suspend fun synthesize(config: ServiceNodeConfig, request: SpeechSynthesisRequest) =
+        AudioPayload(byteArrayOf(4, 5), "audio/pcm", 24000, kind, "local")
+    }
+
+    val registry = ServiceMeshRegistry(
+      adapters = listOf(failingVoicebox, readyXybrid),
+      initialRoutingPolicy = RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE,
+    )
+    registry.probe(ServiceKind.XYBRID)
+    val orchestrator = SymbioticOrchestrator(registry)
+
+    val audio = orchestrator.synthesizeSpeech(SpeechSynthesisRequest("Offline check"))
+    assertEquals(ServiceKind.XYBRID, audio.provider)
+  }
+}
