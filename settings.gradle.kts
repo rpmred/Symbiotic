@@ -33,3 +33,12 @@ plugins {
 rootProject.name = "Symbiotic"
 
 include(":app")
+include(":core:contracts")
+include(":core:transport")
+include(":core:registry")
+include(":adapter:voicebox")
+include(":adapter:opennotebook")
+include(":adapter:comfyui")
+include(":adapter:airi")
+include(":adapter:xybrid")
+include(":adapter:frontier")

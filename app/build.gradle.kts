@@ -7,12 +7,14 @@ plugins {
 android {
   namespace = "ai.symbiotic.app"
   compileSdk = 37
+
   defaultConfig {
     applicationId = "ai.symbiotic.app"
     minSdk = 29
     targetSdk = 37
     versionCode = 1
-    versionName = "1.0"
+    versionName = "0.1.0-alpha01"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   buildTypes {
@@ -21,14 +23,16 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
+
   compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
   }
+
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 
@@ -40,45 +44,59 @@ android {
 }
 
 kotlin {
-  jvmToolchain(17)
+  jvmToolchain(21)
 }
 
 dependencies {
+  // Symbiotic Core & Adapters
+  implementation(project(":core:contracts"))
+  implementation(project(":core:transport"))
+  implementation(project(":core:registry"))
+  implementation(project(":adapter:voicebox"))
+  implementation(project(":adapter:opennotebook"))
+  implementation(project(":adapter:comfyui"))
+  implementation(project(":adapter:airi"))
+  implementation(project(":adapter:xybrid"))
+  implementation(project(":adapter:frontier"))
+
+  // Compose BOM (2026.12.00)
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)
 
-  // Core Android dependencies
+  // Core Android & Lifecycle
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
-
-  // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
+  implementation(libs.androidx.datastore.preferences)
+  implementation(libs.kotlinx.coroutines.android)
 
-  // Compose
+  // Jetpack Compose & Material 3
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
-  // Tooling
+  implementation(libs.androidx.compose.material.icons.extended)
   debugImplementation(libs.androidx.compose.ui.tooling)
-  // Instrumented tests
-  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-  debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-  // Local tests: jUnit, coroutines, Android runner
+  // Jetpack Navigation 3
+  implementation(libs.androidx.navigation3.ui)
+  implementation(libs.androidx.navigation3.runtime)
+  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // Media rendering (ComfyUI generated images / portraits)
+  implementation(libs.coil.compose)
+  implementation(libs.coil.network.okhttp)
+
+  // Unit & Instrumented Tests
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
-
-  // Instrumented tests: jUnit rules and runners
+  testImplementation(libs.ktor.client.mock)
+  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
-
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 }
