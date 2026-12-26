@@ -9,7 +9,6 @@ import androidx.media3.common.DebugViewProvider
 import androidx.media3.common.Player
 import androidx.media3.common.SurfaceInfo
 import androidx.media3.common.VideoCompositorSettings
-import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.VideoGraph
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.Size
@@ -213,9 +212,6 @@ internal class EndOfInputWatchingVideoGraphFactory(
 
       override fun setCompositorSettings(videoCompositorSettings: VideoCompositorSettings) =
         graph.setCompositorSettings(videoCompositorSettings)
-
-      override fun getProcessor(inputIndex: Int): VideoFrameProcessor =
-        graph.getProcessor(inputIndex)
     }
   }
 

@@ -57,7 +57,7 @@ class Media3ExportEngine(
                   cont.resume(
                     Media3ExportOutcome(
                       outputFile = outputFile,
-                      durationMs = exportResult.durationMs,
+                      durationMs = exportResult.approximateDurationMs,
                       fileSizeBytes = outputFile.length(),
                       widthPx = exportResult.width,
                       heightPx = exportResult.height,
