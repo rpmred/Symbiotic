@@ -134,7 +134,7 @@ class Media3RenderSpikeTest {
 
     val beat1Img = writeSolidPng(File(workDir, "b1_red.png"), Color.RED)
     val beat2Img = writeSolidPng(File(workDir, "b2_blue.png"), Color.BLUE)
-    val pipRedImg = writeSolidPng(File(workDir, "pip_red.png"), Color.RED)
+    val pipGreenImg = writeSolidPng(File(workDir, "pip_green.png"), Color.GREEN)
     val voiceWav = writeSineWav(File(workDir, "voice.wav"), freqHz = 523.25, durationMs = 1_000)
     val musicWav = writeSineWav(File(workDir, "music.wav"), freqHz = 261.63, durationMs = 2_000)
 
@@ -148,15 +148,15 @@ class Media3RenderSpikeTest {
       ),
     )
     val store = ProjectStore(initial)
-    // Add 50% alpha RED PiP centered over Beat 2's BLUE background -> center pixel blends to Purple (~128, 0, 128)!
-    // Beat 1 has a PiP GAP -> alpha=0f -> center pixel remains pure RED!
+    // Add 50% alpha GREEN PiP centered over Beat 2's BLUE background -> center pixel blends to Teal (~0, 128, 128)!
+    // Beat 1 has a PiP GAP -> alpha=0f -> center pixel remains pure RED (~255, 0, 0)!
     val applied = store.dispatch(
       commands = listOf(
         ProjectCommand.AddPipClip(
           beatId = "b2",
           pip = PipClip(
             id = "pip-1",
-            media = imgRef(pipRedImg, 1_000_000L),
+            media = imgRef(pipGreenImg, 1_000_000L),
             offsetInBeatUs = 0L,
             durationUs = 1_000_000L,
             centerX = 0f,
@@ -208,43 +208,57 @@ class Media3RenderSpikeTest {
           },
         )
         engine.setVideoSurface(surface, Size(width, height))
-        engine.load(spec, startPositionMs = 200L)
+        engine.load(spec, startPositionMs = 0L)
       }
       assertTrue("PiP preview did not reach READY", readyLatch.get().await(20, TimeUnit.SECONDS))
       assertNull("PiP preview error: ${failure.get()?.message}", failure.get())
-      Thread.sleep(250L)
+      instr.runOnMainSync { engine.play() }
+      Thread.sleep(350L)
       val previewBeat1GapColor = copyCenterPixel(surface, copyThread)
 
-      // Seek into Beat 2 where 50% Red PiP overlays Blue anchor -> Purple!
-      instr.runOnMainSync { engine.seekTo(1_400L) }
-      Thread.sleep(350L)
-      val previewBeat2PipColor = copyCenterPixel(surface, copyThread)
+      // Test A: Continuous playback across Beat 1 -> Beat 2 boundary (no seekTo)
+      Thread.sleep(1_050L) // Now ~1,400 ms into the 2,000 ms composition!
+      val previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
 
-      // Let it play to EOS, then test post-EOS replay (proves EOS recycle avoids DefaultVideoCompositor crash!)
-      instr.runOnMainSync { engine.play() }
-      assertTrue("PiP preview did not reach ENDED", endedLatch.get().await(15, TimeUnit.SECONDS))
+      // Test B: Live seek during active multi-video playback via Media3PreviewEngine.seekTo()
+      val seekReady = CountDownLatch(1)
+      readyLatch.set(seekReady)
+      instr.runOnMainSync { engine.seekTo(1_400L) }
+      assertTrue("Multi-video live seekTo(1400ms) did not reach READY", seekReady.await(20, TimeUnit.SECONDS))
+      assertNull("Multi-video live seekTo failed: ${failure.get()?.message}", failure.get())
+      Thread.sleep(200L)
+      val previewBeat2LiveSeekColor = copyCenterPixel(surface, copyThread)
+
+      // Let playback finish to EOS
+      assertTrue(
+        "Multi-video playback did not reach ENDED (beat1=${rgbStr(previewBeat1GapColor)}, beat2=${rgbStr(previewBeat2ContinuousColor)})",
+        endedLatch.get().await(15, TimeUnit.SECONDS),
+      )
       assertNull("PiP preview error during playback to EOS: ${failure.get()?.message}", failure.get())
 
-      // Replay after EOS — Media3PreviewEngine transparently recycles CompositionPlayer (ZERO ExoPlayer fallback!)
+      // Test C: Post-EOS replay via fresh CompositionPlayer at 1,300 ms
       val replayReady = CountDownLatch(1)
       readyLatch.set(replayReady)
       instr.runOnMainSync {
-        engine.seekTo(200L)
+        engine.seekTo(1_300L)
         engine.play()
       }
-      assertTrue("Post-EOS replay did not reach READY", replayReady.await(20, TimeUnit.SECONDS))
+      assertTrue("Post-EOS replay at 1300ms did not reach READY", replayReady.await(20, TimeUnit.SECONDS))
       assertNull("Post-EOS replay failed: ${failure.get()?.message}", failure.get())
+      Thread.sleep(250L)
+      val previewBeat2ReloadSeekColor = copyCenterPixel(surface, copyThread)
 
-      // Compare preview vs Transformer export RGB at Beat 1 (gap = Red) and Beat 2 (50% Red over Blue = Purple)!
+      // Compare preview vs Transformer export RGB at Beat 1 (gap = Red) and Beat 2 (50% Green over Blue = Teal)!
       val exportColors = sampleExportColorsAt(exportFile, listOf(300_000L, 1_500_000L))
       assertRgbClose("Beat1(PiP Gap -> Pure Red)", previewBeat1GapColor, exportColors[0], tolerance = 35)
-      assertRgbClose("Beat2(PiP 50% Red over Blue -> Purple)", previewBeat2PipColor, exportColors[1], tolerance = 45)
-      // Explicitly verify Purple blend (both R and B present, G near 0)
+      assertRgbClose("Beat2 Continuous(PiP -> Teal)", previewBeat2ContinuousColor, exportColors[1], tolerance = 45)
+      assertRgbClose("Beat2 LiveSeek(PiP -> Teal)", previewBeat2LiveSeekColor, exportColors[1], tolerance = 45)
+      assertRgbClose("Beat2 PostEosReplay(PiP -> Teal)", previewBeat2ReloadSeekColor, exportColors[1], tolerance = 45)
       assertTrue(
-        "Expected blended Purple PiP frame, got preview=${rgbStr(previewBeat2PipColor)} export=${rgbStr(exportColors[1])}",
-        Color.red(previewBeat2PipColor) in 85..175 &&
-          Color.blue(previewBeat2PipColor) in 85..175 &&
-          Color.green(previewBeat2PipColor) < 40,
+        "Expected blended Teal PiP frame, got continuous=${rgbStr(previewBeat2ContinuousColor)} liveSeek=${rgbStr(previewBeat2LiveSeekColor)} export=${rgbStr(exportColors[1])}",
+        Color.green(previewBeat2ContinuousColor) in 85..175 &&
+          Color.blue(previewBeat2ContinuousColor) in 85..175 &&
+          Color.red(previewBeat2ContinuousColor) < 40,
       )
     } finally {
       instr.runOnMainSync { engine.release() }
@@ -260,35 +274,50 @@ class Media3RenderSpikeTest {
     positionsMs: List<Long>,
   ): List<Int> {
     val instr = InstrumentationRegistry.getInstrumentation()
+    val copyThread = HandlerThread("spike-copy").apply { start() }
+    val copyHandler = Handler(copyThread.looper)
     val surfaceTexture = SurfaceTexture(false).apply { setDefaultBufferSize(width, height) }
     val surface = Surface(surfaceTexture)
-    val copyThread = HandlerThread("spike-copy").apply { start() }
+    val frameLatch = AtomicReference(CountDownLatch(1))
+    surfaceTexture.setOnFrameAvailableListener({ frameLatch.get().countDown() }, copyHandler)
+
     val engine = Media3PreviewEngine(context)
     val failure = AtomicReference<PlaybackException?>()
-    val readyLatch = CountDownLatch(1)
+    val readyLatch = AtomicReference(CountDownLatch(1))
     try {
       instr.runOnMainSync {
         engine.addListener(
           object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-              if (playbackState == Player.STATE_READY) readyLatch.countDown()
+              if (playbackState == Player.STATE_READY) readyLatch.get().countDown()
             }
 
             override fun onPlayerError(error: PlaybackException) {
               failure.set(error)
-              readyLatch.countDown()
+              readyLatch.get().countDown()
             }
           },
         )
         engine.setVideoSurface(surface, Size(width, height))
         engine.load(spec, startPositionMs = positionsMs.first())
       }
-      assertTrue("Preview did not reach READY", readyLatch.await(20, TimeUnit.SECONDS))
+      assertTrue("Preview did not reach READY", readyLatch.get().await(20, TimeUnit.SECONDS))
       assertNull("Preview error: ${failure.get()?.message}", failure.get())
 
-      return positionsMs.map { posMs ->
-        instr.runOnMainSync { engine.seekTo(posMs) }
-        Thread.sleep(350L)
+      return positionsMs.mapIndexed { index, posMs ->
+        if (index > 0) {
+          val nextReady = CountDownLatch(1)
+          val nextFrame = CountDownLatch(1)
+          readyLatch.set(nextReady)
+          frameLatch.set(nextFrame)
+          instr.runOnMainSync { engine.seekTo(posMs) }
+          nextReady.await(5, TimeUnit.SECONDS)
+          nextFrame.await(5, TimeUnit.SECONDS)
+          Thread.sleep(100L)
+        } else {
+          frameLatch.get().await(5, TimeUnit.SECONDS)
+          Thread.sleep(100L)
+        }
         copyCenterPixel(surface, copyThread)
       }
     } finally {

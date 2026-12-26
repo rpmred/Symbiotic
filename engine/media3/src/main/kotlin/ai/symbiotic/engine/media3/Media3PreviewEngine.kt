@@ -108,9 +108,21 @@ class Media3PreviewEngine(
   }
 
   override fun seekTo(positionMs: Long) {
-    val p = ensureFreshPlayerIfSpent(startPositionMs = positionMs) ?: return
-    if (currentGraphWatch?.hasEnded != true) {
-      p.seekTo(positionMs)
+    val existing = compositionPlayer ?: return
+    val comp = currentComposition ?: return
+    val needMulti = currentRequiresMultiInput ?: false
+    val wasPlaying = existing.playWhenReady && existing.playbackState != Player.STATE_ENDED
+
+    // Media3 1.12's MultipleInputVideoGraph can stall on mid-stream seekTo across item boundaries
+    // and never resets DefaultVideoCompositor.isInputEnded after EOS. Reloading at startPositionMs
+    // keeps preview 100% on CompositionPlayer (same Composition as Transformer) with zero stalls.
+    if (needMulti || currentGraphWatch?.hasEnded == true || existing.playbackState == Player.STATE_ENDED) {
+      val fresh = recreatePlayer(needMulti)
+      fresh.setComposition(comp, positionMs)
+      fresh.playWhenReady = wasPlaying
+      fresh.prepare()
+    } else {
+      existing.seekTo(positionMs)
     }
   }
 
