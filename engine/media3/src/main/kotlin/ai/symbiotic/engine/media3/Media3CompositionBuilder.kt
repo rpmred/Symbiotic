@@ -13,7 +13,9 @@ import android.graphics.Color
 import android.net.Uri
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
@@ -168,11 +170,15 @@ class Media3CompositionBuilder(
     val videoEffects = mutableListOf<Effect>()
     if (overlays.isNotEmpty()) {
       val textureOverlays: List<TextureOverlay> = overlays.map { ov ->
-        val text = SpannableString(ov.text).apply {
+        val padded = "  ${ov.text}  "
+        val text = SpannableString(padded).apply {
           setSpan(ForegroundColorSpan(Color.WHITE), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+          setSpan(BackgroundColorSpan(0xB308101E.toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+          setSpan(RelativeSizeSpan(0.58f), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         val settings = StaticOverlaySettings.Builder()
           .setBackgroundFrameAnchor(ov.centerX, ov.centerY)
+          .setOverlayFrameAnchor(0f, 0f)
           .build()
         TextOverlay.createStaticTextOverlay(text, settings)
       }
