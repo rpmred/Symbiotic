@@ -148,19 +148,21 @@ class Media3CompositionBuilder(
     durationUs: Long,
     overlays: List<OverlaySpec>,
   ): EditedMediaItem {
-    val durationMs = (durationUs / 1_000L).coerceAtLeast(1L)
     val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(media.uri))
-    if (media.kind == MediaKind.IMAGE) {
+    val sourceDurationUs = if (media.kind == MediaKind.IMAGE) {
+      val durationMs = (durationUs / 1_000L).coerceAtLeast(1L)
       mediaItemBuilder.setImageDurationMs(durationMs)
+      durationMs * 1_000L
     } else {
-      val startMs = (clipStartUs / 1_000L).coerceAtLeast(0L)
-      val endMs = startMs + durationMs
+      val clampedStartUs = clipStartUs.coerceAtLeast(0L)
+      val clampedEndUs = (clampedStartUs + durationUs).coerceAtMost(media.durationUs)
       mediaItemBuilder.setClippingConfiguration(
         MediaItem.ClippingConfiguration.Builder()
-          .setStartPositionMs(startMs)
-          .setEndPositionMs(endMs)
+          .setStartPositionUs(clampedStartUs)
+          .setEndPositionUs(clampedEndUs)
           .build(),
       )
+      media.durationUs.coerceAtLeast(clampedEndUs)
     }
 
     val videoEffects = mutableListOf<Effect>()
@@ -179,21 +181,21 @@ class Media3CompositionBuilder(
 
     return EditedMediaItem.Builder(mediaItemBuilder.build())
       .setRemoveAudio(true)
-      .setDurationUs(durationUs)
+      .setDurationUs(sourceDurationUs)
       .setFrameRate(30)
       .setEffects(Effects(emptyList(), videoEffects))
       .build()
   }
 
   private fun buildAudioItem(seg: AudioSegmentSpec.Clip): EditedMediaItem {
-    val startMs = (seg.clipStartUs / 1_000L).coerceAtLeast(0L)
-    val endMs = startMs + (seg.durationUs / 1_000L).coerceAtLeast(1L)
+    val clampedStartUs = seg.clipStartUs.coerceAtLeast(0L)
+    val clampedEndUs = (clampedStartUs + seg.durationUs).coerceAtMost(seg.media.durationUs)
     val mediaItem = MediaItem.Builder()
       .setUri(Uri.parse(seg.media.uri))
       .setClippingConfiguration(
         MediaItem.ClippingConfiguration.Builder()
-          .setStartPositionMs(startMs)
-          .setEndPositionMs(endMs)
+          .setStartPositionUs(clampedStartUs)
+          .setEndPositionUs(clampedEndUs)
           .build(),
       )
       .build()
@@ -206,7 +208,7 @@ class Media3CompositionBuilder(
 
     return EditedMediaItem.Builder(mediaItem)
       .setRemoveVideo(true)
-      .setDurationUs(seg.durationUs)
+      .setDurationUs(seg.media.durationUs.coerceAtLeast(clampedEndUs))
       .setEffects(Effects(processors, emptyList()))
       .build()
   }
