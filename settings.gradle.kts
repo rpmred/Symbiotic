@@ -34,8 +34,10 @@ rootProject.name = "Symbiotic"
 
 include(":app")
 include(":core:contracts")
+include(":core:domain")
 include(":core:transport")
 include(":core:registry")
+include(":engine:media3")
 include(":adapter:voicebox")
 include(":adapter:opennotebook")
 include(":adapter:comfyui")
