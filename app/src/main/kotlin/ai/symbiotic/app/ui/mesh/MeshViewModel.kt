@@ -435,7 +435,9 @@ class MeshViewModel(
     val session = activeDuplexSession
     activeDuplexSession = null
     if (session != null) {
-      viewModelScope.launch { runCatching { session.close() } }
+      viewModelScope.launch {
+        try { session.close() } catch (_: Throwable) {}
+      }
     }
     _uiState.update { it.copy(duplexConnectedKind = null) }
   }

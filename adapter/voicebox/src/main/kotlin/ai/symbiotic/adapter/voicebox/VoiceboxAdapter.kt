@@ -84,14 +84,16 @@ class VoiceboxAdapter(
       val modelSize = obj?.get("model_size")?.jsonPrimitive?.contentOrNull
 
       val capabilities = mutableListOf<String>()
-      runCatching {
+      try {
         val wkResp = httpClient.get(EndpointUrls.joinPath(base, "/.well-known/voicebox"))
         if (wkResp.status.isSuccess()) {
           val wkJson = SymbioticJson.instance.parseToJsonElement(wkResp.bodyAsText()).jsonObject
           if (wkJson["openai"] != null || wkJson["routes"] != null) capabilities += "OpenAI /v1 audio"
           if (wkJson["mcp"] != null) capabilities += "MCP server"
         }
-      }.getOrNull()
+      } catch (_: Throwable) {
+        // Optional discovery route may not exist on older Voicebox builds.
+      }
       if (modelLoaded) {
         capabilities += "Model loaded${modelSize?.let { " ($it)" } ?: ""}"
       }

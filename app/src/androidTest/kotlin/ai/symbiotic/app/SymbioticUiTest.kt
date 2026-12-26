@@ -79,7 +79,8 @@ class SymbioticUiTest {
 
     composeRule.onNodeWithTag("mesh_hub_list")
       .performScrollToNode(hasTestTag("service_card_streaming_swap"))
-    composeRule.onNodeWithTag("service_status_streaming_swap").assertTextContains("Pending upstream code")
+    composeRule.onNodeWithTag("service_status_streaming_swap", useUnmergedTree = true)
+      .assertTextContains("Pending upstream code")
     composeRule.onNodeWithTag("service_card_streaming_swap").performClick()
     composeRule.onNodeWithText("Upstream Research Status").assertIsDisplayed()
     assertEquals(

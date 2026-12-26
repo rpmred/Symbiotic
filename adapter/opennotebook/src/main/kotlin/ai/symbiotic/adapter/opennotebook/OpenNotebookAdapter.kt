@@ -70,15 +70,17 @@ class OpenNotebookAdapter(
       var version: String? = null
       val discovered = mutableListOf<String>()
 
-      runCatching {
+      try {
         val cfgResp = httpClient.get(EndpointUrls.joinPath(base, "/api/config"))
         if (cfgResp.status.isSuccess()) {
           val obj = SymbioticJson.instance.parseToJsonElement(cfgResp.bodyAsText()).jsonObject
           version = obj["version"]?.jsonPrimitive?.contentOrNull
         }
-      }.getOrNull()
+      } catch (_: Throwable) {
+        // Optional metadata route.
+      }
 
-      runCatching {
+      try {
         val capResp = httpClient.get(EndpointUrls.joinPath(base, "/api/capabilities")) {
           EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
         }
@@ -98,7 +100,9 @@ class OpenNotebookAdapter(
           if (capObj["docling_available"]?.jsonPrimitive?.booleanOrNull == true) discovered += "Docling"
           if (capObj["crawl4ai_available"]?.jsonPrimitive?.booleanOrNull == true) discovered += "Crawl4AI"
         }
-      }.getOrNull()
+      } catch (_: Throwable) {
+        // Optional capabilities route.
+      }
 
       ServiceHealth(
         kind = kind,

@@ -70,8 +70,8 @@ class AndroidAudioBridge(
     recordingJob?.cancel()
     recordingJob = null
     activeRecorder?.let { rec ->
-      runCatching { rec.stop() }
-      runCatching { rec.release() }
+      try { rec.stop() } catch (_: Throwable) {}
+      try { rec.release() } catch (_: Throwable) {}
     }
     activeRecorder = null
     val rawPcm = synchronized(pcmBuffer) { pcmBuffer.toByteArray() }
@@ -137,8 +137,8 @@ class AndroidAudioBridge(
 
   fun stopPlayback() {
     activePlayer?.let { mp ->
-      runCatching { mp.stop() }
-      runCatching { mp.release() }
+      try { mp.stop() } catch (_: Throwable) {}
+      try { mp.release() } catch (_: Throwable) {}
     }
     activePlayer = null
   }
