@@ -1,6 +1,11 @@
 package ai.symbiotic.app
 
+import ai.symbiotic.core.contracts.ServiceKind
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
-@Serializable data object Main : NavKey
+@Serializable
+data object MeshHubRoute : NavKey
+
+@Serializable
+data class ServiceWorkspaceRoute(val serviceKind: ServiceKind) : NavKey

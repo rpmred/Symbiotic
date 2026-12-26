@@ -1,27 +1,45 @@
 package ai.symbiotic.app
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import ai.symbiotic.app.ui.mesh.MeshHubScreen
+import ai.symbiotic.app.ui.mesh.MeshViewModel
+import ai.symbiotic.app.ui.mesh.ServiceWorkspaceScreen
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
-import ai.symbiotic.app.ui.main.MainScreen
 
 @Composable
 fun MainNavigation() {
-  val backStack = rememberNavBackStack(Main)
+  val app = LocalContext.current.applicationContext as SymbioticApplication
+  val meshViewModel: MeshViewModel = viewModel(factory = MeshViewModel.Factory(app.container))
+  val uiState by meshViewModel.uiState.collectAsStateWithLifecycle()
+  val backStack = rememberNavBackStack(MeshHubRoute)
 
   NavDisplay(
     backStack = backStack,
     onBack = { backStack.removeLastOrNull() },
-    entryProvider =
-      entryProvider {
-        entry<Main> {
-          MainScreen(onItemClick = { navKey -> backStack.add(navKey) })
-        }
-      },
+    entryProvider = entryProvider {
+      entry<MeshHubRoute> {
+        MeshHubScreen(
+          uiState = uiState,
+          onApplySharedHost = meshViewModel::applySharedHost,
+          onSelectRoutingPolicy = meshViewModel::setRoutingPolicy,
+          onProbeAll = meshViewModel::probeAll,
+          onOpenService = { kind -> backStack.add(ServiceWorkspaceRoute(kind)) },
+        )
+      }
+      entry<ServiceWorkspaceRoute> { route ->
+        ServiceWorkspaceScreen(
+          kind = route.serviceKind,
+          uiState = uiState,
+          viewModel = meshViewModel,
+          onBack = { backStack.removeLastOrNull() },
+        )
+      }
+    },
   )
 }
