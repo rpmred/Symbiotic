@@ -1,12 +1,19 @@
 package ai.symbiotic.app
 
+import ai.symbiotic.app.data.LocalNetworkAccess
 import ai.symbiotic.core.contracts.RoutingPolicy
 import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.ServiceReachability
+import android.accessibilityservice.AccessibilityService
+import android.os.Build
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,21 +21,91 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 
+// In name order, because the permission test needs a fresh install and the mesh test grants the permission.
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 @RunWith(AndroidJUnit4::class)
 class SymbioticUiTest {
 
   @get:Rule
   val composeRule = createAndroidComposeRule<MainActivity>()
 
+  private val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+  @Test
+  fun localNetworkAccessIsRequestedExplainedAndGranted() {
+    val app = composeRule.activity.applicationContext as SymbioticApplication
+    val access = app.container.localNetworkAccess
+    assumeTrue(
+      "Android only blocks the local network from API ${LocalNetworkAccess.ENFORCED_SINCE_API}",
+      Build.VERSION.SDK_INT >= LocalNetworkAccess.ENFORCED_SINCE_API,
+    )
+    assumeFalse("Needs a fresh install, where the permission is not granted yet", access.isGranted())
+
+    // 1. This phone's own address is not on the local network, so nothing is asked or shown.
+    applyHost("127.0.0.1")
+    composeRule.waitForIdle()
+    assertEquals(app.packageName, activePackage())
+    composeRule.onNodeWithTag("local_network_notice").assertDoesNotExist()
+
+    // 2. A local host opens Android's dialog. Refusing keeps the host and says what is blocked.
+    applyHost("studio.local")
+    tapSystemButton("permission_deny_button")
+    waitForTag("local_network_notice")
+    composeRule.onNodeWithTag("local_network_message").assertTextContains("studio.local", substring = true)
+    assertFalse(access.isGranted())
+    assertEquals(
+      "http://studio.local:17493",
+      app.container.registry.configFor(ServiceKind.VOICEBOX).baseUrl,
+    )
+
+    // 3. The button opens this app's system settings, and Back returns to the app.
+    composeRule.onNodeWithTag("local_network_settings").performClick()
+    waitUntil("system settings to open") { activePackage() == "com.android.settings" }
+    uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+    waitUntil("the app to come back") { activePackage() == app.packageName }
+
+    // 4. The workspace says it too. Probing asks again, and granting clears both notices.
+    composeRule.onNodeWithTag("service_card_voicebox").performClick()
+    waitForTag("local_network_notice")
+    composeRule.onNodeWithTag("workspace_probe").performClick()
+    tapSystemButton("permission_allow_button")
+    waitUntil("the permission to be granted") { access.isGranted() }
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.onAllNodesWithTag("local_network_notice").fetchSemanticsNodes().isEmpty()
+    }
+
+    // 5. The probe that waited for the answer then ran for real.
+    composeRule.waitUntil(timeoutMillis = 30_000) {
+      app.container.registry.health.value[ServiceKind.VOICEBOX]?.checkedAtEpochMs != null
+    }
+    composeRule.onNodeWithTag("workspace_back").performClick()
+    composeRule.onNodeWithTag("local_network_notice").assertDoesNotExist()
+
+    applyHost("127.0.0.1")
+    composeRule.waitUntil(timeoutMillis = 3_000) {
+      app.container.registry.configFor(ServiceKind.VOICEBOX).baseUrl == "http://127.0.0.1:17493"
+    }
+  }
+
   @Test
   fun meshHubAppliesHostPersistsRoutingAndProbesHonestly() {
     val app = composeRule.activity.applicationContext as SymbioticApplication
+
+    if (Build.VERSION.SDK_INT >= LocalNetworkAccess.ENFORCED_SINCE_API) {
+      uiAutomation.grantRuntimePermission(app.packageName, LocalNetworkAccess.PERMISSION)
+    }
 
     // 1. Verify Hub renders Phase 1 services.
     composeRule.onNodeWithText("Symbiotic Mesh").assertIsDisplayed()
@@ -87,5 +164,35 @@ class SymbioticUiTest {
       ServiceReachability.RESEARCH_PENDING,
       app.container.registry.health.value[ServiceKind.STREAMING_SWAP]?.reachability,
     )
+  }
+
+  private fun applyHost(host: String) {
+    composeRule.onNodeWithTag("shared_host_input").performTextClearance()
+    composeRule.onNodeWithTag("shared_host_input").performTextInput(host)
+    composeRule.onNodeWithTag("apply_host_button").performClick()
+  }
+
+  private fun waitForTag(tag: String) {
+    composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.onNodeWithTag(tag).isDisplayed() }
+  }
+
+  private fun activePackage(): String? = uiAutomation.rootInActiveWindow?.packageName?.toString()
+
+  private fun tapSystemButton(id: String) {
+    waitUntil("the permission dialog button $id") {
+      uiAutomation.rootInActiveWindow
+        ?.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/$id")
+        ?.firstOrNull()
+        ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+  }
+
+  /** For windows outside the app, which the Compose rule cannot see. */
+  private fun waitUntil(what: String, timeoutMillis: Long = 10_000, condition: () -> Boolean) {
+    val deadline = SystemClock.uptimeMillis() + timeoutMillis
+    while (!condition()) {
+      assertTrue("Timed out waiting for $what", SystemClock.uptimeMillis() < deadline)
+      SystemClock.sleep(100)
+    }
   }
 }
