@@ -1,0 +1,115 @@
+package ai.symbiotic.tools.macpeer
+
+import ai.symbiotic.core.contracts.mesh.Digest
+import ai.symbiotic.core.contracts.storage.SqlDatabase
+import ai.symbiotic.core.contracts.storage.SqlRow
+import ai.symbiotic.core.host.DeviceProfiles
+import ai.symbiotic.core.host.FileArtifactStore
+import ai.symbiotic.core.host.InferenceHost
+import ai.symbiotic.core.host.SqlJobJournal
+import ai.symbiotic.core.peer.PeerIdentity
+import ai.symbiotic.core.peer.PeerModel
+import ai.symbiotic.core.peer.PeerServer
+import java.io.File
+import java.net.InetAddress
+import java.sql.DriverManager
+import kotlin.system.exitProcess
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+private const val USAGE = """Usage: symbiotic-mac-peer --model-file <path> [options]
+
+Runs single inference stages for a paired phone, using a model server on this Mac.
+Start the server first, for example: llama-server -m <path> --port 8080
+
+  --model-file <path>   The weights the server uses. Hashed to identify the model.
+  --server <url>        The model server. Must be on this Mac. Default http://127.0.0.1:8080
+  --port <number>       Port to listen on. Default 8790
+  --host <address>      Address the phone uses to reach this Mac. Default: this Mac's host name
+  --data <directory>    Keys and pairings. Default ~/.symbiotic-peer
+  --pair                Print a one-time pairing code
+"""
+
+fun main(args: Array<String>) {
+  val options = mutableMapOf<String, String>()
+  var pair = false
+  var i = 0
+  while (i < args.size) {
+    val name = args[i]
+    when {
+      name == "--pair" -> pair = true
+      name in setOf("--model-file", "--server", "--port", "--host", "--data") && i + 1 < args.size -> options[name] = args[++i]
+      else -> {
+        System.err.println(USAGE)
+        exitProcess(2)
+      }
+    }
+    i++
+  }
+  val modelFile = options["--model-file"]?.let(::File)
+  if (modelFile == null || !modelFile.isFile) {
+    System.err.println(USAGE)
+    exitProcess(2)
+  }
+  val data = File(options["--data"] ?: "${System.getProperty("user.home")}/.symbiotic-peer").apply { mkdirs() }
+  println("Hashing ${modelFile.name}...")
+  val plugin = LocalServerPlugin(
+    (options["--server"] ?: "http://127.0.0.1:8080").toHttpUrl(), modelFile.name, modelFile.inputStream().use { Digest.of(it) },
+  )
+  val name = InetAddress.getLocalHost().hostName
+  val store = FileArtifactStore(data.resolve("artifacts"))
+  // Jobs from a phone are never kept past the process, so the journal lives in memory.
+  val host = InferenceHost(
+    store, SqlJobJournal(JdbcMemoryDatabase()), listOf(plugin), listOf(plugin), DeviceProfiles(data.resolve("profiles.json"), name),
+  )
+  val server = PeerServer(
+    name, PeerIdentity.loadOrCreate(data.resolve("identity.pem"), name), host, store,
+    models = { plugin.bundles().map { PeerModel(it.digest, plugin.pluginId, it.displayName, it.operations) } },
+    pairedFile = data.resolve("paired.txt"),
+  )
+  Runtime.getRuntime().addShutdownHook(
+    Thread {
+      server.close()
+      runBlocking { host.stop() }
+    },
+  )
+  val port = server.start(options["--port"]?.toInt() ?: 8790)
+  println("Listening on port $port with ${modelFile.name} (${plugin.bundle.digest.short})")
+  if (pair) println("Pairing code, valid once for 10 minutes:\n${server.invite(options["--host"] ?: name)}")
+  Thread.currentThread().join()
+}
+
+private class JdbcMemoryDatabase : SqlDatabase {
+  private val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
+
+  override fun execute(sql: String, vararg args: Any?) {
+    connection.prepareStatement(sql).use { statement ->
+      args.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+      statement.execute()
+    }
+  }
+
+  override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
+    connection.prepareStatement(sql).use { statement ->
+      args.forEachIndexed { i, value -> statement.setObject(i + 1, value) }
+      val results = statement.executeQuery()
+      val row = object : SqlRow {
+        override fun string(column: Int): String? = results.getString(column + 1)
+
+        override fun long(column: Int): Long = results.getLong(column + 1)
+      }
+      buildList { while (results.next()) add(map(row)) }
+    }
+
+  override fun <T> transaction(block: () -> T): T {
+    connection.autoCommit = false
+    try {
+      return block().also { connection.commit() }
+    } catch (e: Throwable) {
+      connection.rollback()
+      throw e
+    } finally {
+      connection.autoCommit = true
+    }
+  }
+}
