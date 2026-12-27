@@ -22,6 +22,8 @@ android {
     versionCode = 1
     versionName = "0.1.0-alpha01"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    // The inference engines exist only for these two.
+    ndk.abiFilters += listOf("arm64-v8a", "x86_64")
     buildConfigField("String", "GIT_COMMIT", "\"${gitCommit.get()}\"")
   }
 

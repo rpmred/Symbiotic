@@ -6,6 +6,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
+/** A file that may still be in another application, such as one picked in the system file chooser. */
+class ModelFile(val name: String, val size: Long, val open: () -> InputStream)
+
 data class InspectionReport(
   val format: String,
   val architecture: String? = null,
@@ -20,9 +23,13 @@ object BundleInspector {
   /** Architectures that both the pinned llama.cpp revision supports and this app has a chat path for. */
   private val ggufArchitectures = setOf("llama", "qwen2", "qwen3", "gemma", "gemma2", "gemma3", "phi3", "smollm3")
 
-  fun inspect(files: List<File>): InspectionReport {
-    val main = files.maxByOrNull { it.length() } ?: return InspectionReport("none", problems = listOf("No files were given"))
-    val head = main.inputStream().use { it.readNBytes(16) }
+  private const val HEAD_BYTES = 16
+
+  fun inspect(files: List<File>): InspectionReport = inspectFiles(files.map { ModelFile(it.name, it.length(), it::inputStream) })
+
+  fun inspectFiles(files: List<ModelFile>): InspectionReport {
+    val main = files.maxByOrNull { it.size } ?: return InspectionReport("none", problems = listOf("No files were given"))
+    val head = main.open().use { input -> ByteArray(HEAD_BYTES).let { it.copyOf(input.read(it).coerceAtLeast(0)) } }
     val name = main.name.lowercase()
     return when {
       head.startsWith("GGUF") -> inspectGguf(main)
@@ -38,7 +45,7 @@ object BundleInspector {
     }
   }
 
-  private fun onnxProblems(files: List<File>): List<String> {
+  private fun onnxProblems(files: List<ModelFile>): List<String> {
     val names = files.map { it.name }
     return buildList {
       if ("genai_config.json" !in names) add("genai_config.json is missing, so there is no generation loop for this graph")
@@ -47,9 +54,9 @@ object BundleInspector {
     }
   }
 
-  private fun inspectGguf(file: File): InspectionReport {
+  private fun inspectGguf(file: ModelFile): InspectionReport {
     val meta = try {
-      file.inputStream().buffered(1 shl 16).use { readGguf(it) }
+      file.open().buffered(1 shl 16).use { readGguf(it) }
     } catch (e: IOException) {
       return InspectionReport("gguf", problems = listOf("The GGUF header is damaged: ${e.message}"))
     }

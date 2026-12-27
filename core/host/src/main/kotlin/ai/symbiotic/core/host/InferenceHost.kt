@@ -38,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -642,6 +643,7 @@ class InferenceHost(
     }
 
     /** Runs [block] until it finishes, the caller cancels or the deadline passes. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun <T> untilStopped(block: suspend () -> T): Waited<T, O> {
       val task = scope.async { block() }
       val remaining = record.options.deadlineMs?.let { (it - clock.nowMs()).coerceAtLeast(0) }

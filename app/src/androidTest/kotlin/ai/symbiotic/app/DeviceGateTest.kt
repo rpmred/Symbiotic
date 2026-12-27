@@ -1,0 +1,244 @@
+package ai.symbiotic.app
+
+import ai.symbiotic.core.contracts.mesh.CancelDisposition
+import ai.symbiotic.core.contracts.mesh.ChatMessage
+import ai.symbiotic.core.contracts.mesh.ChatRole
+import ai.symbiotic.core.contracts.mesh.ExecutionLocation
+import ai.symbiotic.core.contracts.mesh.GenerateText
+import ai.symbiotic.core.contracts.mesh.GenerateTextInput
+import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
+import ai.symbiotic.core.contracts.mesh.JobHandle
+import ai.symbiotic.core.contracts.mesh.ModelPin
+import ai.symbiotic.core.contracts.mesh.Outcome
+import ai.symbiotic.core.contracts.mesh.PrivacyScope
+import ai.symbiotic.core.contracts.mesh.Receipt
+import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.mesh.orThrow
+import ai.symbiotic.core.domain.DispatchResult
+import ai.symbiotic.core.host.install.StarterCatalog
+import ai.symbiotic.core.peer.PairingCode
+import ai.symbiotic.core.spi.BundleManifest
+import ai.symbiotic.feature.notebook.NotebookAnswer
+import android.app.ActivityManager
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.FixMethodOrder
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+
+/**
+ * The acceptance gates, run with real models. Start from a clean installation on Wi-Fi, because the
+ * tests run in name order and the first one watches the application install its own first model.
+ */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class DeviceGateTest {
+  private val app: SymbioticApplication = ApplicationProvider.getApplicationContext()
+  private val container get() = app.container
+  private val host get() = container.host
+  private val modelA = StarterCatalog.qwen3LiteRt
+  private val modelB = StarterCatalog.qwen25Gguf
+
+  @Test
+  fun gate2a_firstLaunchInstallsAModel() = gate(20) {
+    while (container.installer.bundles().none { GenerateText.id in it.operations }) {
+      container.installer.status.value.values.forEach { note("install ${it.phase} ${it.doneBytes}/${it.totalBytes} ${it.problem.orEmpty()}") }
+      delay(5.seconds)
+    }
+  }
+
+  @Test
+  fun gate2b_interruptedDownloadResumes() = gate(20) {
+    val digest = modelB.digest
+    val installer = container.installer
+    if (installer.bundles().any { it.digest == digest }) host.removeBundle(digest)
+    val install = launch { runCatching { installer.ensureInstalled(digest) } }
+    val stoppedAt = installer.status.first { (it[digest]?.doneBytes ?: 0) > modelB.downloadBytes / 20 }.getValue(digest).doneBytes
+    install.cancelAndJoin()
+    val again = launch { installer.ensureInstalled(digest) }
+    val resumedAt = installer.status.first { (it[digest]?.doneBytes ?: 0) > 0 }.getValue(digest).doneBytes
+    again.join()
+    note("stopped at $stoppedAt, resumed at $resumedAt")
+    assertTrue(resumedAt >= stoppedAt)
+    assertTrue(installer.bundles().any { it.digest == digest })
+  }
+
+  @Test
+  fun gate3_bothEnginesRunOffline() = gate(10) {
+    install(modelA)
+    install(modelB)
+    shell("cmd connectivity airplane-mode enable")
+    try {
+      withTimeout(30.seconds) { while (container.device.downloadProblem() != "Waiting for a network") delay(200) }
+      for (model in listOf(modelA, modelB)) {
+        val (text, receipt) = ask(model, "What is the capital of France? Answer with one word.")
+        assertTrue(text, "paris" in text.lowercase())
+        assertEquals(ExecutionLocation.ON_DEVICE, receipt.location)
+        assertEquals(model.pluginIds.single(), receipt.pluginId)
+        assertNotNull(receipt.firstDeltaMs)
+      }
+    } finally {
+      shell("cmd connectivity airplane-mode disable")
+      withTimeout(60.seconds) { while (container.device.downloadProblem() == "Waiting for a network") delay(500) }
+    }
+  }
+
+  @Test
+  fun gate4a_modelsSwitchThereAndBack() = gate(10) {
+    install(modelA)
+    install(modelB)
+    for (model in listOf(modelA, modelB, modelA)) {
+      host.activate(GenerateText.id, model.digest).getOrThrow()
+      val (_, receipt) = ask(null, "Name one colour.")
+      assertEquals(model.digest, receipt.bundleDigest)
+    }
+  }
+
+  @Test
+  fun gate4b_cancelStopsTheEngineAndTheNextJobRuns() = gate(10) {
+    for (model in listOf(modelA, modelB)) {
+      install(model)
+      val job = submit(model, "Write a very long story about a lighthouse keeper.", maxTokens = 1_000)
+      job.deltas().first()
+      val start = SystemClock.elapsedRealtime()
+      job.cancel()
+      val outcome = job.await()
+      note("${model.id} cancelled in ${SystemClock.elapsedRealtime() - start} ms: $outcome")
+      assertTrue("$outcome", outcome is Outcome.Cancelled)
+      if (model == modelB) assertEquals(CancelDisposition.STOPPED_CLEANLY, (outcome as Outcome.Cancelled).disposition)
+      ask(model, "Say hello.")
+    }
+  }
+
+  @Test
+  fun gate4c_aDeadWorkerDoesNotTakeTheApplicationDown() = gate(5) {
+    install(modelA)
+    val job = submit(modelA, "Write a very long story about a lighthouse keeper.", maxTokens = 300)
+    job.deltas().first()
+    val worker = app.getSystemService(ActivityManager::class.java).runningAppProcesses.first { it.processName.endsWith(":inference") }
+    Process.killProcess(worker.pid)
+    note("after the worker died: ${job.await().javaClass.simpleName}")
+    ask(modelA, "Say hello.")
+  }
+
+  @Test
+  fun gate5_anInterruptedClipWorkflowResumesIntoAProposal() = gate(15) {
+    install(modelB)
+    container.xybridAdapter.downloadModel("whisper-tiny")
+    val id = UUID.randomUUID().toString()
+    val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("speech_clip.mp4").let {
+      container.artifacts.put("video/mp4", PrivacyScope.DEVICE_ONLY, "test:$id", it)
+    }
+    val beat = container.project.project.value.beats.first()
+    val writing = CompletableDeferred<Unit>()
+    val interrupted = launch { container.workflows.proposeFromClip(id, clip, beat.id) { writing.complete(Unit) } }
+    interrupted.invokeOnCompletion { it?.let(writing::completeExceptionally) }
+    writing.await()
+    interrupted.cancelAndJoin()
+    assertTrue(id in container.workflows.unfinishedIds())
+
+    container.workflows.resumeAll().forEach { it.getOrThrow() }
+    val proposal = container.project.proposals.value.last { it.beatId == beat.id }
+    assertEquals(beat.script, container.project.project.value.beats.first().script)
+    val result = container.project.acceptProposal(proposal.id)
+    assertTrue("$result", result is DispatchResult.Applied)
+    container.artifacts.release("test:$id")
+  }
+
+  @Test
+  fun gate6a_notebookAnswersWithACitation() = gate(10) {
+    install(modelB)
+    container.notebookStore.add(
+      "Bakery handbook",
+      "The bakery opens at seven in the morning. The oven must reach 230 degrees before the bread goes in. " +
+        "Sourdough rests for twelve hours in the cold room.",
+    )
+    val answer = container.notebook.ask("What temperature must the oven reach before the bread goes in?")
+    assertTrue("$answer", answer is NotebookAnswer.Grounded)
+    assertTrue((answer as NotebookAnswer.Grounded).citations.any { "230" in it.quote })
+  }
+
+  @Test
+  fun gate6b_companionsKeepSeparateHistories() = gate(10) {
+    install(modelB)
+    val persona = "You are a warm and concise companion."
+    val first = container.companionStore.create("First", persona)
+    val second = container.companionStore.create("Second", persona)
+    container.companion.send(first, "My dog is called Biscuit. Please remember that.")
+    container.companion.send(second, "My cat is called Pepper. Please remember that.")
+    val reply = container.companion.send(first, "What is my dog called?")
+    assertTrue(reply.text, "biscuit" in reply.text.lowercase())
+    assertTrue(container.companionStore.turns(second.id).none { "Biscuit" in it.text })
+    container.companionStore.delete(first.id)
+    container.companionStore.delete(second.id)
+  }
+
+  /** Needs `-e macPairingCode CODE`, with the code that the Mac shows. */
+  @Test
+  fun gate7_macRunsOnlyWhatMayLeaveThePhone() = gate(5) {
+    val code = InstrumentationRegistry.getArguments().getString("macPairingCode")
+    assumeTrue("No Mac was given", code != null)
+    container.pairedMac.pair(requireNotNull(PairingCode.parse(code!!)))
+    val input = GenerateTextInput(listOf(ChatMessage(ChatRole.USER, "Say hello.")), maxOutputTokens = 20)
+    val macOnly = RequestOptions("gate-test", UUID.randomUUID().toString(), allowedLocations = listOf(ExecutionLocation.PAIRED_MAC))
+    assertTrue(runCatching { host.submit(GenerateText, input, macOnly).orThrow() }.isFailure)
+    val allowed = macOnly.copy(idempotencyKey = UUID.randomUUID().toString(), inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED)
+    val receipt = host.submit(GenerateText, input, allowed).orThrow().await().orThrow().receipt
+    note("$receipt")
+    assertEquals(ExecutionLocation.PAIRED_MAC, receipt.location)
+    assertNotNull(receipt.peerId)
+  }
+
+  private suspend fun install(model: BundleManifest) {
+    val problem = container.device.info.problemWith(model.constraints)
+    assertEquals("${model.id} cannot run here", null, problem)
+    container.installer.ensureInstalled(model.digest)
+  }
+
+  private suspend fun submit(model: BundleManifest?, prompt: String, maxTokens: Int): JobHandle<String, GenerateTextOutput> =
+    host.submit(
+      GenerateText,
+      GenerateTextInput(listOf(ChatMessage(ChatRole.USER, prompt)), maxOutputTokens = maxTokens),
+      RequestOptions("gate-test", UUID.randomUUID().toString(), modelPin = model?.let { ModelPin(it.digest) }),
+    ).orThrow()
+
+  private suspend fun ask(model: BundleManifest?, prompt: String): Pair<String, Receipt> {
+    val done = submit(model, prompt, maxTokens = 60).await().orThrow()
+    val r = done.receipt
+    note(
+      "${r.pluginId} ${r.bundleDigest.short} on ${r.actualBackend}: warm=${r.warmStart} load=${r.coldLoadMs} ms " +
+        "first=${r.firstDeltaMs} ms total=${r.totalMs} ms, resident=${host.residentModels().size}",
+    )
+    return done.value.text to r
+  }
+
+  private fun gate(minutes: Int, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking {
+    withTimeout(minutes.minutes) { block() }
+  }
+
+  private fun shell(command: String) =
+    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).close()
+
+  private fun note(text: String) {
+    Log.i("SymbioticGate", text)
+  }
+}

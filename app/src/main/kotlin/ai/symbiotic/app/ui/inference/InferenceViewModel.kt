@@ -16,14 +16,18 @@ import ai.symbiotic.core.contracts.mesh.ModelPin
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.RequestOptions
 import ai.symbiotic.core.contracts.mesh.orThrow
+import ai.symbiotic.core.domain.DispatchResult
 import ai.symbiotic.core.domain.EditProposal
+import ai.symbiotic.core.host.install.BundleInspector
 import ai.symbiotic.core.host.install.InstallPhase
+import ai.symbiotic.core.host.install.ModelFile
 import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.feature.companion.CompanionSession
 import ai.symbiotic.feature.companion.Turn
 import ai.symbiotic.feature.notebook.NotebookAnswer
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -136,6 +140,22 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
     if (_state.value.pin == digest) pin(null)
     refreshModels()
     done("Removed")
+  }
+
+  fun inspect(uri: Uri) = run("Reading the file") {
+    val resolver = container.appContext.contentResolver
+    val report = io {
+      val file = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { row ->
+        if (!row.moveToFirst()) return@use null
+        ModelFile(row.getString(0), row.getLong(1)) { checkNotNull(resolver.openInputStream(uri)) { "The file cannot be read" } }
+      }
+      BundleInspector.inspectFiles(listOf(checkNotNull(file) { "The file cannot be read" }))
+    }
+    val kind = listOfNotNull(report.format, report.architecture, report.quantization).joinToString()
+    done(
+      if (report.problems.isEmpty()) "$kind. Nothing rules this file out, but only reviewed models can be installed."
+      else "$kind. ${report.problems.joinToString(". ")}.",
+    )
   }
 
   fun pin(digest: Digest?) = _state.update { it.copy(pin = digest) }
@@ -257,7 +277,11 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
   }
 
   fun accept(proposal: EditProposal) = run("Applying") {
-    done("Result: ${container.project.acceptProposal(proposal.id)}")
+    when (val result = container.project.acceptProposal(proposal.id)) {
+      is DispatchResult.Applied, is DispatchResult.AlreadyApplied -> done("Applied")
+      is DispatchResult.Conflict -> error("The script changed after this proposal was written")
+      is DispatchResult.Rejected -> error(result.reason)
+    }
   }
 
   fun reject(proposal: EditProposal) = run("Rejecting") {

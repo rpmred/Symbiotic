@@ -123,6 +123,7 @@ private fun Field(value: String, label: String, tag: String, lines: Int = 1, onC
 
 @Composable
 private fun ModelsCard(state: InferenceUiState, viewModel: InferenceViewModel) = Section("Models") {
+  val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::inspect) }
   state.models.forEach { model ->
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(model.name, style = MaterialTheme.typography.bodyLarge)
@@ -145,6 +146,7 @@ private fun ModelsCard(state: InferenceUiState, viewModel: InferenceViewModel) =
       }
     }
   }
+  TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = state.busy == null) { Text("Check a model file") }
 }
 
 @Composable

@@ -39,7 +39,7 @@ object StarterCatalog {
     maxContextTokens = 4_096,
     // Peak RSS that the model card reports on a Pixel 8a.
     estimatedFootprintBytes = 1_929L shl 20,
-    constraints = BundleConstraints(minTotalRamBytes = 6_000_000_000),
+    constraints = BundleConstraints(abis = listOf("arm64-v8a", "x86_64"), minTotalRamBytes = 6_000_000_000),
     smokeCheck = smoke,
     runtime = mapOf("promptSuffix" to " /no_think"),
   )
