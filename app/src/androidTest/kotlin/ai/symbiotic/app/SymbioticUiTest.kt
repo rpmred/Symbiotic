@@ -5,6 +5,7 @@ import ai.symbiotic.core.contracts.RoutingPolicy
 import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.ServiceReachability
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Environment
@@ -59,6 +60,10 @@ class SymbioticUiTest {
       Build.VERSION.SDK_INT >= LocalNetworkAccess.ENFORCED_SINCE_API,
     )
     assumeFalse("Needs a fresh install, where the permission is not granted yet", access.isGranted())
+    assertFalse(
+      "Unlock the phone first: Android only shows the permission dialog on an unlocked screen",
+      app.getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+    )
 
     // 1. This phone's own address is not on the local network, so nothing is asked or shown.
     applyHost("127.0.0.1")
