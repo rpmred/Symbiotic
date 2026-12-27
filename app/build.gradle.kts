@@ -23,8 +23,13 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Debug builds keep every ABI so they still run on x86_64 cloud devices.
+      ndk {
+        abiFilters += "arm64-v8a"
+      }
     }
   }
 
