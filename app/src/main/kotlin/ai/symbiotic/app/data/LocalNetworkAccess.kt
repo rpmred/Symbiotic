@@ -2,6 +2,7 @@ package ai.symbiotic.app.data
 
 import ai.symbiotic.core.transport.EndpointUrls
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -24,6 +25,8 @@ class LocalNetworkAccess(private val context: Context) {
   companion object {
     const val ENFORCED_SINCE_API = 37
 
+    // Only requested when isGranted() is false, which never happens before API 37.
+    @SuppressLint("InlinedApi")
     const val PERMISSION = Manifest.permission.ACCESS_LOCAL_NETWORK
 
     /** The host in [baseUrl] if it is a device on the local network, otherwise null. */
