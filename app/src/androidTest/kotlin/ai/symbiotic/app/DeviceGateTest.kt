@@ -1,8 +1,13 @@
 package ai.symbiotic.app
 
+import ai.symbiotic.core.contracts.mesh.Admission
 import ai.symbiotic.core.contracts.mesh.CancelDisposition
 import ai.symbiotic.core.contracts.mesh.ChatMessage
 import ai.symbiotic.core.contracts.mesh.ChatRole
+import ai.symbiotic.core.contracts.mesh.ConversationConfig
+import ai.symbiotic.core.contracts.mesh.ConversationInput
+import ai.symbiotic.core.contracts.mesh.ConversationOutput
+import ai.symbiotic.core.contracts.mesh.Digest
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.GenerateText
 import ai.symbiotic.core.contracts.mesh.GenerateTextInput
@@ -10,9 +15,13 @@ import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
 import ai.symbiotic.core.contracts.mesh.JobHandle
 import ai.symbiotic.core.contracts.mesh.ModelPin
 import ai.symbiotic.core.contracts.mesh.Outcome
+import ai.symbiotic.core.contracts.mesh.Packet
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.Receipt
 import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.mesh.SessionAdmission
+import ai.symbiotic.core.contracts.mesh.SessionOptions
+import ai.symbiotic.core.contracts.mesh.VoiceConversation
 import ai.symbiotic.core.contracts.mesh.orThrow
 import ai.symbiotic.core.domain.DispatchResult
 import ai.symbiotic.core.host.install.StarterCatalog
@@ -20,6 +29,7 @@ import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.spi.BundleManifest
 import ai.symbiotic.feature.notebook.NotebookAnswer
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -30,11 +40,15 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -82,6 +96,29 @@ class DeviceGateTest {
     assertTrue(installer.bundles().any { it.digest == digest })
   }
 
+  /** Gate 1 needs a model, so it runs once gate 2 has installed one. */
+  @Test
+  fun gate2c_gate1_theHostBoundsAndDeduplicatesWork() = gate(10) {
+    install(modelB)
+    val input = GenerateTextInput(listOf(ChatMessage(ChatRole.USER, "Write a very long story.")), maxOutputTokens = 1_000)
+    val options = RequestOptions("gate-1", UUID.randomUUID().toString(), modelPin = ModelPin(modelB.digest))
+    val first = host.submit(GenerateText, input, options) as Admission.Accepted
+    val again = host.submit(GenerateText, input, options) as Admission.Accepted
+    assertTrue(again.attached)
+    assertEquals(first.handle.id, again.handle.id)
+
+    val accepted = mutableListOf(first.handle)
+    var refusal: Admission<*, *>? = null
+    while (refusal == null) {
+      val next = host.submit(GenerateText, input, options.copy(idempotencyKey = UUID.randomUUID().toString()))
+      if (next is Admission.Accepted) accepted += next.handle else refusal = next
+    }
+    note("refused after ${accepted.size} jobs: $refusal")
+    assertTrue("$refusal", refusal is Admission.Overloaded)
+    accepted.asReversed().forEach { it.cancel() }
+    accepted.forEach { assertTrue(it.await() is Outcome.Cancelled) }
+  }
+
   @Test
   fun gate3_bothEnginesRunOffline() = gate(10) {
     install(modelA)
@@ -111,6 +148,21 @@ class DeviceGateTest {
       val (_, receipt) = ask(null, "Name one colour.")
       assertEquals(model.digest, receipt.bundleDigest)
     }
+    // Changing the default does not disturb a job that is already running on the old one.
+    val running = submit(modelA, "Write a short story about a lighthouse keeper.", maxTokens = 80)
+    running.deltas().first()
+    host.activate(GenerateText.id, modelB.digest).getOrThrow()
+    assertEquals(modelA.digest, running.await().orThrow().receipt.bundleDigest)
+    assertEquals(modelB.digest, ask(null, "Name one colour.").second.bundleDigest)
+  }
+
+  @Test
+  fun gate4d_aMissingPinnedModelFailsVisibly() = gate(2) {
+    val options = RequestOptions("gate-test", UUID.randomUUID().toString(), modelPin = ModelPin(Digest.of("no such model")))
+    val input = GenerateTextInput(listOf(ChatMessage(ChatRole.USER, "Say hello.")))
+    val problem = runCatching { host.submit(GenerateText, input, options).orThrow().await().orThrow() }.exceptionOrNull()
+    note("missing pin: ${problem?.message}")
+    assertNotNull(problem)
   }
 
   @Test
@@ -190,6 +242,48 @@ class DeviceGateTest {
     assertTrue(container.companionStore.turns(second.id).none { "Biscuit" in it.text })
     container.companionStore.delete(first.id)
     container.companionStore.delete(second.id)
+  }
+
+  @Test
+  fun gate6c_interruptingATurnLeavesNothingBehind() = gate(5) {
+    install(modelB)
+    val owner = Job()
+    val options = SessionOptions("gate-test", owner = owner)
+    val session = (host.openSession(VoiceConversation, ConversationConfig(), options) as SessionAdmission.Opened).session
+    val packets = Channel<Packet<ConversationOutput>>(Channel.UNLIMITED)
+    val reader = launch { session.output.collect { packets.send(it) } }
+    session.send(ConversationInput.Text("Tell me a very long story about the sea."), 0)
+    while (packets.receive().value !is ConversationOutput.Token) Unit
+    val epoch = session.interrupt()
+    while (packets.tryReceive().isSuccess) Unit
+    session.send(ConversationInput.Text("Say hello."), 1)
+    var tokens = 0
+    while (true) {
+      val packet = packets.receive()
+      assertEquals(epoch, packet.epoch)
+      when (packet.value) {
+        is ConversationOutput.Token -> tokens++
+        is ConversationOutput.TurnDone, is ConversationOutput.TurnFailed -> break
+        else -> Unit
+      }
+    }
+    assertTrue(tokens > 0)
+    owner.cancel()
+    val receipt = session.awaitEnd()
+    reader.cancel()
+    note("stopped in ${receipt.telemetry.lastStopLatencyMs} ms, ended by ${receipt.endReason}")
+  }
+
+  @Test
+  fun gate6d_lowMemoryUnloadsIdleModels() = gate(5) {
+    install(modelB)
+    ask(modelB, "Say hello.")
+    assertTrue(host.residentModels().isNotEmpty())
+    val before = container.device.memoryBytes()
+    withContext(Dispatchers.Main) { app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) }
+    withTimeout(20.seconds) { while (host.residentModels().isNotEmpty()) delay(100) }
+    note("memory $before before and ${container.device.memoryBytes()} after unloading")
+    ask(modelB, "Say hello.")
   }
 
   /** Needs `-e macPairingCode CODE`, with the code that the Mac shows. */
