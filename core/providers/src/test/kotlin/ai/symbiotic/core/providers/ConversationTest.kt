@@ -9,6 +9,8 @@ import ai.symbiotic.core.contracts.mesh.Packet
 import ai.symbiotic.core.contracts.mesh.SessionAdmission
 import ai.symbiotic.core.contracts.mesh.SessionOptions
 import ai.symbiotic.core.contracts.mesh.VoiceConversation
+import ai.symbiotic.core.host.testing.LocalStubs
+import ai.symbiotic.core.host.testing.withHost
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job

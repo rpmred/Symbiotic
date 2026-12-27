@@ -1,5 +1,6 @@
 package ai.symbiotic.core.host
 
+import ai.symbiotic.core.host.testing.JdbcDatabase
 import ai.symbiotic.core.contracts.mesh.Admission
 import ai.symbiotic.core.contracts.mesh.CancelDisposition
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation

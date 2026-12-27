@@ -16,8 +16,6 @@ import ai.symbiotic.core.contracts.mesh.TimedFrame
 import ai.symbiotic.core.contracts.mesh.Transcribe
 import ai.symbiotic.core.contracts.mesh.TranscribeOutput
 import ai.symbiotic.core.contracts.mesh.putBytes
-import ai.symbiotic.core.contracts.storage.SqlDatabase
-import ai.symbiotic.core.contracts.storage.SqlRow
 import ai.symbiotic.core.domain.Beat
 import ai.symbiotic.core.domain.BeatKind
 import ai.symbiotic.core.domain.CompositionCompiler
@@ -34,6 +32,7 @@ import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.HostConfig
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
+import ai.symbiotic.core.host.testing.JdbcDatabase
 import ai.symbiotic.core.providers.SceneDetectorPlugin
 import ai.symbiotic.core.spi.ArtifactAccess
 import ai.symbiotic.core.spi.BundleOrigin
@@ -47,7 +46,6 @@ import ai.symbiotic.core.spi.ProbeVerdict
 import ai.symbiotic.core.spi.RuntimePlugin
 import ai.symbiotic.core.spi.VerifiedBundle
 import ai.symbiotic.core.spi.write
-import java.sql.DriverManager
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CompletableDeferred
@@ -111,31 +109,6 @@ class BeatWorkflowsTest {
     }
   }
 
-  private class Database(path: String) : SqlDatabase {
-    private val connection = DriverManager.getConnection("jdbc:sqlite:$path")
-
-    override fun execute(sql: String, vararg args: Any?) {
-      connection.prepareStatement(sql).use { st ->
-        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-        st.execute()
-      }
-    }
-
-    override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
-      connection.prepareStatement(sql).use { st ->
-        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-        val rs = st.executeQuery()
-        val row = object : SqlRow {
-          override fun string(column: Int): String? = rs.getString(column + 1)
-
-          override fun long(column: Int) = rs.getLong(column + 1)
-        }
-        buildList { while (rs.next()) add(map(row)) }
-      }
-
-    override fun <T> transaction(block: () -> T): T = block()
-  }
-
   private inner class Extractor : ClipExtractor {
     val calls = AtomicInteger()
 
@@ -157,7 +130,7 @@ class BeatWorkflowsTest {
   private fun host(engine: Engine): InferenceHost {
     val scenes = SceneDetectorPlugin()
     return InferenceHost(
-      store, SqlJobJournal(Database(dir.resolve("jobs.db").path)), listOf(engine, scenes), listOf(engine, scenes),
+      store, SqlJobJournal(JdbcDatabase(dir.resolve("jobs.db"))), listOf(engine, scenes), listOf(engine, scenes),
       DeviceProfiles(null, "test"), config = HostConfig(retryDelayMs = 1),
     ).also { hosts += it }
   }

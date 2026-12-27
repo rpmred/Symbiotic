@@ -9,8 +9,6 @@ import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
 import ai.symbiotic.core.contracts.mesh.Operation
 import ai.symbiotic.core.contracts.mesh.RequestOptions
-import ai.symbiotic.core.contracts.storage.SqlDatabase
-import ai.symbiotic.core.contracts.storage.SqlRow
 import ai.symbiotic.core.spi.ArtifactAccess
 import ai.symbiotic.core.spi.BundleOrigin
 import ai.symbiotic.core.spi.CancelSignal
@@ -23,49 +21,8 @@ import ai.symbiotic.core.spi.ProbeVerdict
 import ai.symbiotic.core.spi.RuntimePlugin
 import ai.symbiotic.core.spi.VerifiedBundle
 import java.io.File
-import java.sql.Connection
-import java.sql.DriverManager
-import java.sql.ResultSet
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
-
-/** Runs the production SQL on real SQLite. */
-class JdbcDatabase(file: File) : SqlDatabase, AutoCloseable {
-  private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:${file.path}")
-
-  override fun execute(sql: String, vararg args: Any?) {
-    connection.prepareStatement(sql).use { st ->
-      args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-      st.execute()
-    }
-  }
-
-  override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
-    connection.prepareStatement(sql).use { st ->
-      args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-      st.executeQuery().use { rs -> buildList { while (rs.next()) add(map(Row(rs))) } }
-    }
-
-  override fun <T> transaction(block: () -> T): T {
-    connection.autoCommit = false
-    try {
-      return block().also { connection.commit() }
-    } catch (e: Throwable) {
-      connection.rollback()
-      throw e
-    } finally {
-      connection.autoCommit = true
-    }
-  }
-
-  override fun close() = connection.close()
-
-  private class Row(private val rs: ResultSet) : SqlRow {
-    override fun string(column: Int): String? = rs.getString(column + 1)
-
-    override fun long(column: Int): Long = rs.getLong(column + 1)
-  }
-}
 
 typealias TextHandler = suspend (prompt: String, emit: suspend (String) -> Unit, signal: CancelSignal) -> PluginResult<GenerateTextOutput>
 

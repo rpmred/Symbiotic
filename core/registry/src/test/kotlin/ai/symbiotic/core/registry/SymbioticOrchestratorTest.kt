@@ -17,16 +17,14 @@ import ai.symbiotic.core.contracts.SpeechSynthesisRequest
 import ai.symbiotic.core.contracts.TranscriptResult
 import ai.symbiotic.core.contracts.VoiceDescriptor
 import ai.symbiotic.core.contracts.mesh.JobFailedException
-import ai.symbiotic.core.contracts.storage.SqlDatabase
-import ai.symbiotic.core.contracts.storage.SqlRow
 import ai.symbiotic.core.host.DeviceProfiles
 import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
+import ai.symbiotic.core.host.testing.JdbcDatabase
 import ai.symbiotic.core.providers.RemoteSpeechPlugin
 import ai.symbiotic.core.providers.ServiceInventory
 import ai.symbiotic.core.spi.RuntimePlugin
-import java.sql.DriverManager
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -131,33 +129,8 @@ class SymbioticOrchestratorTest {
   private fun orchestrator(registry: ServiceMeshRegistry, plugins: List<RuntimePlugin>): SymbioticOrchestrator {
     val store = FileArtifactStore(createTempDirectory("orchestrator").toFile())
     val host = InferenceHost(
-      store, SqlJobJournal(MemoryDatabase()), plugins, listOf(ServiceInventory { registry.configs.value }), DeviceProfiles(null, "test"),
+      store, SqlJobJournal(JdbcDatabase()), plugins, listOf(ServiceInventory { registry.configs.value }), DeviceProfiles(null, "test"),
     )
     return SymbioticOrchestrator(registry, host, store)
-  }
-
-  private class MemoryDatabase : SqlDatabase {
-    private val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
-
-    override fun execute(sql: String, vararg args: Any?) {
-      connection.prepareStatement(sql).use { st ->
-        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-        st.execute()
-      }
-    }
-
-    override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
-      connection.prepareStatement(sql).use { st ->
-        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-        val rs = st.executeQuery()
-        val row = object : SqlRow {
-          override fun string(column: Int): String? = rs.getString(column + 1)
-
-          override fun long(column: Int) = rs.getLong(column + 1)
-        }
-        buildList { while (rs.next()) add(map(row)) }
-      }
-
-    override fun <T> transaction(block: () -> T): T = block()
   }
 }

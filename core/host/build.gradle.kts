@@ -1,4 +1,5 @@
 plugins {
+  `java-test-fixtures`
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.kotlin.serialization)
 }
@@ -13,5 +14,5 @@ dependencies {
   implementation(libs.okhttp)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation(libs.sqlite.jdbc)
+  testFixturesImplementation(libs.sqlite.jdbc)
 }

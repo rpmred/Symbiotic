@@ -12,13 +12,12 @@ import ai.symbiotic.core.contracts.mesh.Outcome
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.RequestOptions
 import ai.symbiotic.core.contracts.mesh.orThrow
-import ai.symbiotic.core.contracts.storage.SqlDatabase
-import ai.symbiotic.core.contracts.storage.SqlRow
 import ai.symbiotic.core.host.DeviceProfiles
 import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.HostConfig
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
+import ai.symbiotic.core.host.testing.JdbcDatabase
 import ai.symbiotic.core.peer.PairedPeer
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.peer.PeerIdentity
@@ -26,7 +25,6 @@ import ai.symbiotic.core.peer.PeerModel
 import ai.symbiotic.core.peer.PeerServer
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
-import java.sql.DriverManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -77,12 +75,12 @@ class MacPeerTest {
   private val model = Digest.of("weights")
   private val plugin = LocalServerPlugin("http://127.0.0.1:${modelServer.address.port}".toHttpUrl(), "big-model", model)
   private val macStore = FileArtifactStore(dir.resolve("mac"))
-  private val mac = InferenceHost(macStore, SqlJobJournal(Memory()), listOf(plugin), listOf(plugin), DeviceProfiles(null, "mac"))
+  private val mac = InferenceHost(macStore, SqlJobJournal(JdbcDatabase()), listOf(plugin), listOf(plugin), DeviceProfiles(null, "mac"))
   private var server = newServer()
   private var port = server.start(bind = "127.0.0.1")
   private val peer = PairedPeer(PeerIdentity.loadOrCreate(dir.resolve("phone.pem"), "phone"), dir.resolve("pairing.json"), "phone")
   private val phone = InferenceHost(
-    FileArtifactStore(dir.resolve("phone")), SqlJobJournal(Memory()), listOf(peer), listOf(peer), DeviceProfiles(null, "phone"),
+    FileArtifactStore(dir.resolve("phone")), SqlJobJournal(JdbcDatabase()), listOf(peer), listOf(peer), DeviceProfiles(null, "phone"),
     config = HostConfig(retryDelayMs = 200),
   )
 
@@ -183,30 +181,5 @@ class MacPeerTest {
   @Test
   fun theModelServerMustBeLocal() {
     assertThrows(IllegalArgumentException::class.java) { LocalServerPlugin("http://example.com".toHttpUrl(), "m", model) }
-  }
-
-  private class Memory : SqlDatabase {
-    private val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
-
-    override fun execute(sql: String, vararg args: Any?) {
-      connection.prepareStatement(sql).use { st ->
-        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-        st.execute()
-      }
-    }
-
-    override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
-      connection.prepareStatement(sql).use { st ->
-        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-        val rs = st.executeQuery()
-        val row = object : SqlRow {
-          override fun string(column: Int): String? = rs.getString(column + 1)
-
-          override fun long(column: Int) = rs.getLong(column + 1)
-        }
-        buildList { while (rs.next()) add(map(row)) }
-      }
-
-    override fun <T> transaction(block: () -> T): T = block()
   }
 }

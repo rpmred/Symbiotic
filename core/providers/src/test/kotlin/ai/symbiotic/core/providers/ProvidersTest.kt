@@ -30,6 +30,9 @@ import ai.symbiotic.core.contracts.mesh.TimedFrame
 import ai.symbiotic.core.contracts.mesh.WavAudio
 import ai.symbiotic.core.contracts.mesh.orThrow
 import ai.symbiotic.core.contracts.mesh.putBytes
+import ai.symbiotic.core.host.testing.LocalStubs
+import ai.symbiotic.core.host.testing.options
+import ai.symbiotic.core.host.testing.withHost
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.delay

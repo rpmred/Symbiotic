@@ -18,5 +18,6 @@ dependencies {
   implementation(project(":core:peer"))
   implementation(libs.okhttp)
   implementation(libs.sqlite.jdbc)
+  testImplementation(testFixtures(project(":core:host")))
   testImplementation(libs.junit)
 }

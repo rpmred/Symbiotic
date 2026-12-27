@@ -1,9 +1,13 @@
-package ai.symbiotic.core.providers
+package ai.symbiotic.core.host.testing
 
 import ai.symbiotic.core.contracts.mesh.ArtifactStore
+import ai.symbiotic.core.contracts.mesh.EmbedText
+import ai.symbiotic.core.contracts.mesh.EmbedTextInput
+import ai.symbiotic.core.contracts.mesh.EmbedTextOutput
 import ai.symbiotic.core.contracts.mesh.GenerateText
 import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
+import ai.symbiotic.core.contracts.mesh.JsonSchemas
 import ai.symbiotic.core.contracts.mesh.MeshClient
 import ai.symbiotic.core.contracts.mesh.Operation
 import ai.symbiotic.core.contracts.mesh.RequestOptions
@@ -16,8 +20,6 @@ import ai.symbiotic.core.contracts.mesh.TranscribeOutput
 import ai.symbiotic.core.contracts.mesh.WavAudio
 import ai.symbiotic.core.contracts.mesh.Digest
 import ai.symbiotic.core.contracts.mesh.PcmChunk
-import ai.symbiotic.core.contracts.storage.SqlDatabase
-import ai.symbiotic.core.contracts.storage.SqlRow
 import ai.symbiotic.core.host.DeviceProfiles
 import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.InferenceHost
@@ -35,36 +37,10 @@ import ai.symbiotic.core.spi.RuntimePlugin
 import ai.symbiotic.core.spi.VerifiedBundle
 import ai.symbiotic.core.spi.read
 import ai.symbiotic.core.spi.write
-import java.sql.DriverManager
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-
-class MemoryDatabase : SqlDatabase {
-  private val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
-
-  override fun execute(sql: String, vararg args: Any?) {
-    connection.prepareStatement(sql).use { st ->
-      args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-      st.execute()
-    }
-  }
-
-  override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
-    connection.prepareStatement(sql).use { st ->
-      args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-      val rs = st.executeQuery()
-      val row = object : SqlRow {
-        override fun string(column: Int): String? = rs.getString(column + 1)
-
-        override fun long(column: Int) = rs.getLong(column + 1)
-      }
-      buildList { while (rs.next()) add(map(row)) }
-    }
-
-  override fun <T> transaction(block: () -> T): T = block()
-}
 
 /** Speech and text that work on made-up formats: audio bytes are the words themselves. */
 class LocalStubs(
@@ -74,7 +50,7 @@ class LocalStubs(
 ) : RuntimePlugin, InventorySource {
   override val pluginId = "stub"
   override val sourceId = "stub"
-  override val supportedOperations = setOf(Transcribe.id, Synthesize.id, GenerateText.id)
+  override val supportedOperations = setOf(Transcribe.id, Synthesize.id, GenerateText.id, EmbedText.id)
   private val bundle = VerifiedBundle(
     Digest.of("stub"), "stub", BundleOrigin.BUILT_IN, setOf(pluginId), supportedOperations, 0, 0,
   )
@@ -107,11 +83,18 @@ class LocalStubs(
         emitDelta(PcmChunk(16_000, pcm) as D)
         PluginResult.Completed(SynthesizeOutput(artifacts.write("audio/wav", WavAudio(16_000, pcm).encode()), 1, 16_000))
       }
-      is GenerateTextInput -> PluginResult.Completed(GenerateTextOutput(reply(input, { emitDelta(it as D) }, cancelSignal)))
+      is GenerateTextInput -> {
+        val text = reply(input, { emitDelta(it as D) }, cancelSignal)
+        PluginResult.Completed(GenerateTextOutput(text, input.schema?.let { JsonSchemas.parseModelOutput(text) }))
+      }
+      is EmbedTextInput -> PluginResult.Completed(EmbedTextOutput(input.texts.map(::letterCounts)))
       else -> error("unexpected")
     } as PluginResult<O>
   }
 }
+
+private fun letterCounts(text: String): List<Float> =
+  ('a'..'z').map { letter -> text.count { it.lowercaseChar() == letter }.toFloat() }
 
 fun withHost(
   plugins: List<RuntimePlugin>,
@@ -122,7 +105,7 @@ fun withHost(
   val dir = createTempDirectory("providers").toFile()
   val store = FileArtifactStore(dir)
   val host = InferenceHost(
-    store, SqlJobJournal(MemoryDatabase()), plugins, inventories, DeviceProfiles(null, "test"),
+    store, SqlJobJournal(JdbcDatabase()), plugins, inventories, DeviceProfiles(null, "test"),
     pipelines = { pipelines(it, store) },
   )
   try {
