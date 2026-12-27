@@ -164,6 +164,9 @@ fun MeshHubScreen(
                 }
               }
             }
+            if (uiState.blockedLocalHosts.isNotEmpty()) {
+              LocalNetworkNotice(hosts = uiState.blockedLocalHosts.values)
+            }
             uiState.lastActionStatus?.let { msg ->
               Text(
                 text = msg,

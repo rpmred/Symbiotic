@@ -9,6 +9,7 @@ import ai.symbiotic.adapter.opennotebook.OpenNotebookAdapter
 import ai.symbiotic.adapter.voicebox.VoiceboxAdapter
 import ai.symbiotic.adapter.xybrid.XybridOnDeviceAdapter
 import ai.symbiotic.app.audio.AndroidAudioBridge
+import ai.symbiotic.app.data.LocalNetworkAccess
 import ai.symbiotic.app.data.MeshSettingsStore
 import ai.symbiotic.core.registry.ServiceMeshRegistry
 import ai.symbiotic.core.registry.SymbioticOrchestrator
@@ -22,6 +23,7 @@ class SymbioticContainer(
   val httpClient: HttpClient = SymbioticTransport.createHttpClient()
   val settingsStore: MeshSettingsStore = MeshSettingsStore(appContext)
   val audioBridge: AndroidAudioBridge = AndroidAudioBridge(appContext)
+  val localNetworkAccess: LocalNetworkAccess = LocalNetworkAccess(appContext)
 
   val voiceboxAdapter = VoiceboxAdapter(httpClient)
   val openNotebookAdapter = OpenNotebookAdapter(httpClient)

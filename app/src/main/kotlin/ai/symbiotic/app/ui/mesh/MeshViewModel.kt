@@ -1,6 +1,7 @@
 package ai.symbiotic.app.ui.mesh
 
 import ai.symbiotic.app.SymbioticContainer
+import ai.symbiotic.app.data.LocalNetworkAccess
 import ai.symbiotic.app.data.PersistedMeshState
 import ai.symbiotic.core.contracts.AvatarEngineStatus
 import ai.symbiotic.core.contracts.DuplexEvent
@@ -21,11 +22,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -35,6 +40,8 @@ data class MeshUiState(
   val configs: Map<ServiceKind, ServiceNodeConfig> = emptyMap(),
   val health: Map<ServiceKind, ServiceHealth> = emptyMap(),
   val probingKinds: Set<ServiceKind> = emptySet(),
+  /** Services on the local network that Android is blocking, with the host each one uses. */
+  val blockedLocalHosts: Map<ServiceKind, String> = emptyMap(),
   val busyMessage: String? = null,
   val lastActionStatus: String? = null,
   val lastError: String? = null,
@@ -79,6 +86,13 @@ class MeshViewModel(
   private var duplexJob: Job? = null
   private var comfyWsJob: Job? = null
 
+  private val _localNetworkRequests = Channel<Unit>(Channel.CONFLATED)
+
+  /** Each item asks the UI to show Android's local network permission dialog once. */
+  val localNetworkRequests: Flow<Unit> = _localNetworkRequests.receiveAsFlow()
+  private var localNetworkAnswer: CompletableDeferred<Unit>? = null
+  private var blockedHostsJob: Job? = null
+
   init {
     viewModelScope.launch {
       val persisted = container.settingsStore.stateFlow.first()
@@ -98,6 +112,7 @@ class MeshViewModel(
     viewModelScope.launch {
       container.registry.configs.collect { cfgs ->
         _uiState.update { it.copy(configs = cfgs) }
+        refreshLocalNetworkAccess()
       }
     }
     viewModelScope.launch {
@@ -127,12 +142,52 @@ class MeshViewModel(
     }
   }
 
+  // -------------------- Local network access --------------------
+
+  /** Re-reads the permission, which the user can also change in system settings. */
+  fun refreshLocalNetworkAccess() {
+    blockedHostsJob?.cancel()
+    blockedHostsJob = viewModelScope.launch {
+      val blocked = if (container.localNetworkAccess.isGranted()) {
+        emptyMap()
+      } else {
+        localHostsFor(ServiceKind.entries)
+      }
+      _uiState.update { it.copy(blockedLocalHosts = blocked) }
+    }
+  }
+
+  fun onLocalNetworkAnswer() {
+    localNetworkAnswer?.complete(Unit)
+    localNetworkAnswer = null
+    refreshLocalNetworkAccess()
+  }
+
+  /** Asks for access if any of [kinds] is on the local network, and waits for the user's answer. */
+  private suspend fun ensureLocalNetworkAccess(kinds: Collection<ServiceKind>) {
+    if (container.localNetworkAccess.isGranted() || localHostsFor(kinds).isEmpty()) return
+    val answer = localNetworkAnswer ?: CompletableDeferred<Unit>().also {
+      localNetworkAnswer = it
+      _localNetworkRequests.trySend(Unit)
+    }
+    answer.await()
+  }
+
+  private suspend fun localHostsFor(kinds: Collection<ServiceKind>): Map<ServiceKind, String> {
+    val urls = kinds.associateWith { container.registry.configFor(it).baseUrl }
+    val hosts = urls.values.distinct().associateWith { LocalNetworkAccess.localHostOf(it) }
+    return urls.mapNotNull { (kind, url) -> hosts[url]?.let { kind to it } }.toMap()
+  }
+
+  // -------------------- Mesh settings & probes --------------------
+
   fun applySharedHost(host: String) {
     val clean = host.trim()
     if (clean.isEmpty()) return
     container.registry.applySharedHost(clean)
     _uiState.update { it.copy(sharedHost = clean, lastActionStatus = "Applied host $clean to remote services", lastError = null) }
     persistCurrentState(sharedHostOverride = clean)
+    viewModelScope.launch { ensureLocalNetworkAccess(ServiceKind.entries) }
   }
 
   fun setRoutingPolicy(policy: RoutingPolicy) {
@@ -154,6 +209,7 @@ class MeshViewModel(
     viewModelScope.launch {
       _uiState.update { it.copy(probingKinds = it.probingKinds + kind, lastError = null) }
       try {
+        ensureLocalNetworkAccess(listOf(kind))
         container.registry.probe(kind)
       } finally {
         _uiState.update { it.copy(probingKinds = it.probingKinds - kind) }
@@ -166,6 +222,7 @@ class MeshViewModel(
       val allKinds = ServiceKind.entries.toSet()
       _uiState.update { it.copy(probingKinds = allKinds, lastError = null) }
       try {
+        ensureLocalNetworkAccess(allKinds)
         container.registry.probeAll()
       } finally {
         _uiState.update { it.copy(probingKinds = emptySet()) }
@@ -175,7 +232,7 @@ class MeshViewModel(
 
   // -------------------- Voicebox --------------------
 
-  fun loadVoiceboxVoices() = runTracked("Loading Voicebox voices...") {
+  fun loadVoiceboxVoices() = runTracked("Loading Voicebox voices...", listOf(ServiceKind.VOICEBOX)) {
     val cfg = container.registry.configFor(ServiceKind.VOICEBOX)
     val voices = container.voiceboxAdapter.listVoices(cfg)
     _uiState.update { state ->
@@ -193,7 +250,7 @@ class MeshViewModel(
     _uiState.update { it.copy(selectedVoiceId = voiceId) }
   }
 
-  fun synthesizeAndPlay(text: String) = runTracked("Synthesizing speech...") {
+  fun synthesizeAndPlay(text: String) = runTracked("Synthesizing speech...", speechHosts()) {
     val audio = container.orchestrator.synthesizeSpeech(
       SpeechSynthesisRequest(
         text = text,
@@ -219,6 +276,8 @@ class MeshViewModel(
     val wavBytes = container.audioBridge.stopRecordingAndBuildWav()
     _uiState.update { it.copy(isRecording = false) }
     require(wavBytes.isNotEmpty()) { "No audio captured from microphone" }
+    // Asked here, not before the block, so the microphone is off while the dialog is up.
+    ensureLocalNetworkAccess(speechHosts())
     val result = container.orchestrator.transcribeSpeech(wavBytes)
     _uiState.update {
       it.copy(
@@ -228,7 +287,7 @@ class MeshViewModel(
     }
   }
 
-  fun sendTranscriptToOpenNotebook(title: String) = runTracked("Ingesting transcript into Open Notebook...") {
+  fun sendTranscriptToOpenNotebook(title: String) = runTracked("Ingesting transcript into Open Notebook...", listOf(ServiceKind.OPEN_NOTEBOOK)) {
     val transcript = _uiState.value.lastTranscript
     require(transcript.isNotBlank()) { "Record and transcribe speech first" }
     val notebookId = _uiState.value.selectedNotebookId.ifBlank {
@@ -250,7 +309,7 @@ class MeshViewModel(
 
   // -------------------- Open Notebook --------------------
 
-  fun loadNotebooks() = runTracked("Loading Open Notebook list...") {
+  fun loadNotebooks() = runTracked("Loading Open Notebook list...", listOf(ServiceKind.OPEN_NOTEBOOK)) {
     val cfg = container.registry.configFor(ServiceKind.OPEN_NOTEBOOK)
     val notebooks = container.openNotebookAdapter.listNotebooks(cfg)
     _uiState.update { state ->
@@ -268,7 +327,7 @@ class MeshViewModel(
     _uiState.update { it.copy(selectedNotebookId = notebookId) }
   }
 
-  fun createNotebook(name: String, description: String) = runTracked("Creating notebook...") {
+  fun createNotebook(name: String, description: String) = runTracked("Creating notebook...", listOf(ServiceKind.OPEN_NOTEBOOK)) {
     val cfg = container.registry.configFor(ServiceKind.OPEN_NOTEBOOK)
     val created = container.openNotebookAdapter.createNotebook(cfg, name, description)
     _uiState.update { state ->
@@ -280,7 +339,7 @@ class MeshViewModel(
     }
   }
 
-  fun addTextSource(title: String, content: String) = runTracked("Adding source to notebook...") {
+  fun addTextSource(title: String, content: String) = runTracked("Adding source to notebook...", listOf(ServiceKind.OPEN_NOTEBOOK)) {
     val notebookId = _uiState.value.selectedNotebookId
     require(notebookId.isNotBlank()) { "Select or create a notebook first" }
     val cfg = container.registry.configFor(ServiceKind.OPEN_NOTEBOOK)
@@ -291,7 +350,7 @@ class MeshViewModel(
     _uiState.update { it.copy(lastActionStatus = "Added source '${source.title}' (${source.id})") }
   }
 
-  fun searchOpenNotebook(query: String) = runTracked("Searching Open Notebook...") {
+  fun searchOpenNotebook(query: String) = runTracked("Searching Open Notebook...", listOf(ServiceKind.OPEN_NOTEBOOK)) {
     val cfg = container.registry.configFor(ServiceKind.OPEN_NOTEBOOK)
     val hits = container.openNotebookAdapter.search(cfg, query)
     _uiState.update {
@@ -302,7 +361,7 @@ class MeshViewModel(
     }
   }
 
-  fun speakOpenNotebookSearch(query: String) = runTracked("Running Open Notebook -> Voicebox pipeline...") {
+  fun speakOpenNotebookSearch(query: String) = runTracked("Running Open Notebook -> Voicebox pipeline...", speechHosts() + ServiceKind.OPEN_NOTEBOOK) {
     val res = container.orchestrator.researchToSpeech(
       query = query,
       voiceId = _uiState.value.selectedVoiceId.ifBlank { null },
@@ -315,7 +374,7 @@ class MeshViewModel(
 
   // -------------------- ComfyUI --------------------
 
-  fun refreshComfyQueue() = runTracked("Fetching ComfyUI queue...") {
+  fun refreshComfyQueue() = runTracked("Fetching ComfyUI queue...", listOf(ServiceKind.COMFY_UI)) {
     val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
     val queue = container.comfyUiAdapter.queueStatus(cfg)
     _uiState.update {
@@ -326,7 +385,7 @@ class MeshViewModel(
     }
   }
 
-  fun submitComfyWorkflow(workflowJson: String) = runTracked("Submitting ComfyUI workflow...") {
+  fun submitComfyWorkflow(workflowJson: String) = runTracked("Submitting ComfyUI workflow...", listOf(ServiceKind.COMFY_UI)) {
     val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
     val clientId = _uiState.value.comfyClientId
     startComfyEventListener(cfg, clientId)
@@ -340,7 +399,7 @@ class MeshViewModel(
     }
   }
 
-  fun fetchComfyOutputs(promptId: String) = runTracked("Fetching ComfyUI history outputs...") {
+  fun fetchComfyOutputs(promptId: String) = runTracked("Fetching ComfyUI history outputs...", listOf(ServiceKind.COMFY_UI)) {
     val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
     val refs = container.comfyUiAdapter.fetchHistoryOutputs(cfg, promptId)
     _uiState.update {
@@ -351,13 +410,13 @@ class MeshViewModel(
     }
   }
 
-  fun interruptComfy() = runTracked("Interrupting ComfyUI...") {
+  fun interruptComfy() = runTracked("Interrupting ComfyUI...", listOf(ServiceKind.COMFY_UI)) {
     val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
     container.comfyUiAdapter.interrupt(cfg)
     _uiState.update { it.copy(lastActionStatus = "Sent interrupt signal to ComfyUI") }
   }
 
-  fun sendComfyOutputToLocAvatar(ref: MediaOutputRef) = runTracked("Sending ComfyUI image to LocAvatar portrait...") {
+  fun sendComfyOutputToLocAvatar(ref: MediaOutputRef) = runTracked("Sending ComfyUI image to LocAvatar portrait...", listOf(ServiceKind.COMFY_UI, ServiceKind.LOCAVATAR)) {
     container.orchestrator.sendComfyOutputToAvatarPortrait(ref)
     _uiState.update { it.copy(lastActionStatus = "Uploaded ${ref.filename} to LocAvatar portrait") }
   }
@@ -389,7 +448,7 @@ class MeshViewModel(
 
   // -------------------- AIRI & Sophon Duplex --------------------
 
-  fun connectDuplex(kind: ServiceKind, pathOverride: String? = null) = runTracked("Connecting to ${kind.displayName}...") {
+  fun connectDuplex(kind: ServiceKind, pathOverride: String? = null) = runTracked("Connecting to ${kind.displayName}...", listOf(kind)) {
     disconnectDuplex()
     val cfg = container.registry.configFor(kind)
     val adapter = when (kind) {
@@ -462,7 +521,7 @@ class MeshViewModel(
 
   // -------------------- LocAvatar --------------------
 
-  fun refreshLocAvatarStatus() = runTracked("Querying LocAvatar status...") {
+  fun refreshLocAvatarStatus() = runTracked("Querying LocAvatar status...", listOf(ServiceKind.LOCAVATAR)) {
     val cfg = container.registry.configFor(ServiceKind.LOCAVATAR)
     val status = container.locAvatarAdapter.status(cfg)
     _uiState.update {
@@ -473,21 +532,31 @@ class MeshViewModel(
     }
   }
 
-  fun switchLocAvatarEngine(engine: String) = runTracked("Switching LocAvatar engine...") {
+  fun switchLocAvatarEngine(engine: String) = runTracked("Switching LocAvatar engine...", listOf(ServiceKind.LOCAVATAR)) {
     val cfg = container.registry.configFor(ServiceKind.LOCAVATAR)
     container.locAvatarAdapter.selectEngine(cfg, engine)
     refreshLocAvatarStatus()
   }
 
-  fun switchLocAvatarVoice(voice: String) = runTracked("Switching LocAvatar voice...") {
+  fun switchLocAvatarVoice(voice: String) = runTracked("Switching LocAvatar voice...", listOf(ServiceKind.LOCAVATAR)) {
     val cfg = container.registry.configFor(ServiceKind.LOCAVATAR)
     container.locAvatarAdapter.selectVoice(cfg, voice)
     refreshLocAvatarStatus()
   }
 
-  private fun runTracked(busyText: String, block: suspend () -> Unit) {
+  /** Services speech goes to first; none when the user routes speech to the phone only. */
+  private fun speechHosts(): List<ServiceKind> =
+    if (container.registry.routingPolicy.value == RoutingPolicy.ON_DEVICE_ONLY) emptyList() else listOf(ServiceKind.VOICEBOX)
+
+  /** Runs [block], first asking for local network access if one of [hosts] needs it. */
+  private fun runTracked(
+    busyText: String,
+    hosts: List<ServiceKind> = emptyList(),
+    block: suspend () -> Unit,
+  ) {
     viewModelScope.launch {
       _uiState.update { it.copy(busyMessage = busyText, lastError = null) }
+      ensureLocalNetworkAccess(hosts)
       runCatching { block() }.onFailure { err ->
         _uiState.update { it.copy(lastError = err.message ?: err::class.simpleName) }
       }

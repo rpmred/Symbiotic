@@ -119,6 +119,10 @@ fun ServiceWorkspaceScreen(
         }
       }
 
+      uiState.blockedLocalHosts[kind]?.let { host ->
+        item(key = "local_network") { LocalNetworkNotice(hosts = listOf(host)) }
+      }
+
       uiState.lastError?.let { err ->
         item(key = "error") {
           ElevatedCard(modifier = Modifier.fillMaxWidth()) {
