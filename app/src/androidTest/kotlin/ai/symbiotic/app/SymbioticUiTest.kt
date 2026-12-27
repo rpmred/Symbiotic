@@ -5,23 +5,30 @@ import ai.symbiotic.core.contracts.RoutingPolicy
 import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.ServiceReachability
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -164,6 +171,81 @@ class SymbioticUiTest {
       ServiceReachability.RESEARCH_PENDING,
       app.container.registry.health.value[ServiceKind.STREAMING_SWAP]?.reachability,
     )
+  }
+
+  @Test
+  fun studioLoadsRealVideoAppliesEditsAndExportsMp4() {
+    val app = composeRule.activity.applicationContext as SymbioticApplication
+    val extMovies = app.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+    val stagedVideo = listOfNotNull(
+      extMovies?.let { File(it, "ryan_black_eyes_input.mp4") },
+      File(app.filesDir, "studio/ryan_black_eyes_input.mp4"),
+    ).firstOrNull { it.isFile && it.length() > 0L }
+
+    // 1. Live tap-through from Mesh Hub into Studio.
+    composeRule.onNodeWithTag("open_studio_button").assertIsDisplayed().performClick()
+    waitForTag("studio_preview_viewport")
+
+    // 2. Enforce real rendered viewport height >= 300px (visual-proof-gate).
+    composeRule.waitForIdle()
+    val viewportHeightPx = composeRule.onNodeWithTag("studio_preview_viewport").fetchSemanticsNode().size.height
+    assertTrue("Studio preview viewport crushed: ${viewportHeightPx}px < 300px", viewportHeightPx >= 300)
+
+    assumeTrue("No staged Studio input clip found at ${extMovies?.absolutePath}", stagedVideo != null)
+
+    // 3. Verify real clip metadata loaded from the staged MP4.
+    composeRule.waitUntil(timeoutMillis = 10_000) {
+      val nodes = composeRule.onAllNodesWithTag("studio_meta_summary").fetchSemanticsNodes()
+      val text = nodes.firstOrNull()?.config?.let { cfg ->
+        cfg.firstOrNull { it.key.name == "Text" }?.value?.toString()
+      }.orEmpty()
+      text.contains("×") && text.contains("s")
+    }
+    composeRule.onNodeWithTag("studio_revision").assertTextContains("Rev 0", substring = true)
+
+    // 4. Exercise ProjectStore dispatch -> Add Title -> Undo -> Redo -> Undo (clean full-frame export).
+    composeRule.onNodeWithTag("studio_overlay_toggle").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      val nodes = composeRule.onAllNodesWithTag("studio_revision").fetchSemanticsNodes()
+      nodes.firstOrNull()?.config?.firstOrNull { it.key.name == "Text" }?.value?.toString()?.contains("Rev 1") == true
+    }
+
+    composeRule.onNodeWithTag("studio_undo").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      val nodes = composeRule.onAllNodesWithTag("studio_revision").fetchSemanticsNodes()
+      nodes.firstOrNull()?.config?.firstOrNull { it.key.name == "Text" }?.value?.toString()?.contains("Rev 0") == true
+    }
+
+    composeRule.onNodeWithTag("studio_redo").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      val nodes = composeRule.onAllNodesWithTag("studio_revision").fetchSemanticsNodes()
+      nodes.firstOrNull()?.config?.firstOrNull { it.key.name == "Text" }?.value?.toString()?.contains("Rev 1") == true
+    }
+
+    // Undo back to Rev 0 so the exported black-eyes video is full-frame without a title overlay covering Ryan.
+    composeRule.onNodeWithTag("studio_undo").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      val nodes = composeRule.onAllNodesWithTag("studio_revision").fetchSemanticsNodes()
+      nodes.firstOrNull()?.config?.firstOrNull { it.key.name == "Text" }?.value?.toString()?.contains("Rev 0") == true
+    }
+
+    // 5. Export via real Media3 Transformer from the live UI CTA.
+    composeRule.onNodeWithTag("studio_export_button").performClick()
+    composeRule.waitUntil(timeoutMillis = 60_000) {
+      val nodes = composeRule.onAllNodesWithTag("studio_meta_summary").fetchSemanticsNodes()
+      val text = nodes.firstOrNull()?.config?.firstOrNull { it.key.name == "Text" }?.value?.toString().orEmpty()
+      text.contains("audio OK") || text.contains("video only")
+    }
+    composeRule.onNodeWithTag("studio_meta_summary").assertTextContains("audio OK", substring = true)
+
+    // 6. Save a rendered Compose screenshot for visual-proof-gate inspection.
+    val shotFile = File(extMovies ?: app.cacheDir, "studio_ui_proof.png")
+    try {
+      val bmp = composeRule.onRoot().captureToImage().asAndroidBitmap()
+      FileOutputStream(shotFile).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+    } catch (_: Throwable) {
+      // Ignore screenshot capture failures when display surface is unavailable.
+    }
   }
 
   private fun applyHost(host: String) {

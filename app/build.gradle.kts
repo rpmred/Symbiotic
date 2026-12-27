@@ -58,10 +58,12 @@ kotlin {
 }
 
 dependencies {
-  // Symbiotic Core & Adapters
+  // Symbiotic Core, Engine & Adapters
   implementation(project(":core:contracts"))
+  implementation(project(":core:domain"))
   implementation(project(":core:transport"))
   implementation(project(":core:registry"))
+  implementation(project(":engine:media3"))
   implementation(project(":adapter:voicebox"))
   implementation(project(":adapter:opennotebook"))
   implementation(project(":adapter:comfyui"))
