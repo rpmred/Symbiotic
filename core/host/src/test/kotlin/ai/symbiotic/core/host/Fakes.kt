@@ -9,6 +9,8 @@ import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
 import ai.symbiotic.core.contracts.mesh.Operation
 import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.storage.SqlDatabase
+import ai.symbiotic.core.contracts.storage.SqlRow
 import ai.symbiotic.core.spi.ArtifactAccess
 import ai.symbiotic.core.spi.BundleOrigin
 import ai.symbiotic.core.spi.CancelSignal

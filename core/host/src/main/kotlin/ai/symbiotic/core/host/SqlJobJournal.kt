@@ -5,26 +5,12 @@ import ai.symbiotic.core.contracts.mesh.JobId
 import ai.symbiotic.core.contracts.mesh.JobMilestone
 import ai.symbiotic.core.contracts.mesh.JobState
 import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.storage.SqlDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-
-/** The few SQLite calls the journal needs, so the same SQL runs on Android and in JVM tests. */
-interface SqlDatabase {
-  fun execute(sql: String, vararg args: Any?)
-
-  fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T>
-
-  fun <T> transaction(block: () -> T): T
-}
-
-interface SqlRow {
-  fun string(column: Int): String?
-
-  fun long(column: Int): Long
-}
 
 class SqlJobJournal(private val db: SqlDatabase) : JobJournal {
   private val mutex = Mutex()

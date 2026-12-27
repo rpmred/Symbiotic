@@ -233,6 +233,7 @@ internal class LiveSessionRunner(
         // A full output port must not keep the provider from noticing that it should stop.
         outbox.close()
         settleStopped(work, provider.plugin, residency, permit, config.cancelGraceMs, scope)
+        artifacts.release("session:$id")
         open.remove(id)
         reserved.decrementAndGet()
         if (!reason.startsWith("failed")) profiles.recordUsable(provider.key, model.actualBackend)
