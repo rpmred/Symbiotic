@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -48,12 +49,7 @@ class SymbioticUiTest {
 
   /** Only for this activity: a phone lying on its side would leave the service cards below the fold. */
   @Before
-  fun showInPortrait() {
-    composeRule.activityRule.scenario.onActivity {
-      it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    }
-    composeRule.waitForIdle()
-  }
+  fun showInPortrait() = rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
   @Test
   fun localNetworkAccessIsRequestedExplainedAndGranted() {
@@ -76,10 +72,14 @@ class SymbioticUiTest {
     composeRule.onNodeWithTag("local_network_notice").assertDoesNotExist()
 
     // 2. Saving a local host in a workspace opens Android's dialog. Refusing keeps the host, says on
-    // screen what is blocked, and only then runs the probe.
+    // screen what is blocked, and only then runs the probe. In landscape, the page is too long to fit,
+    // so this also checks that the notice does not appear out of sight.
+    rotateTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+    composeRule.onNodeWithTag("mesh_hub_list").performScrollToNode(hasTestTag("service_card_voicebox"))
     composeRule.onNodeWithTag("service_card_voicebox").performClick()
     composeRule.onNodeWithTag("workspace_url_input").performTextClearance()
     composeRule.onNodeWithTag("workspace_url_input").performTextInput("http://studio.local:17493")
+    Espresso.closeSoftKeyboard()
     composeRule.onNodeWithTag("workspace_save_probe").performClick()
     val refusedAt = tapSystemButton("permission_deny_button")
     waitForTag("local_network_notice")
@@ -90,6 +90,9 @@ class SymbioticUiTest {
       app.container.registry.configFor(ServiceKind.VOICEBOX).baseUrl,
     )
     waitForProbe(app, since = refusedAt)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("local_network_message").assertIsDisplayed()
+    rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
     // 3. The hub says it too. The button opens this app's system settings, and Back returns.
     composeRule.onNodeWithTag("workspace_back").performClick()
@@ -184,6 +187,11 @@ class SymbioticUiTest {
       ServiceReachability.RESEARCH_PENDING,
       app.container.registry.health.value[ServiceKind.STREAMING_SWAP]?.reachability,
     )
+  }
+
+  private fun rotateTo(orientation: Int) {
+    composeRule.activityRule.scenario.onActivity { it.requestedOrientation = orientation }
+    composeRule.waitForIdle()
   }
 
   private fun applyHost(host: String) {
