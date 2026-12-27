@@ -22,7 +22,7 @@ private val Context.symbioticMeshDataStore: DataStore<Preferences> by preference
 @Serializable
 data class PersistedMeshState(
   val sharedHost: String = ServiceMeshDefaults.DEFAULT_HOST,
-  val routingPolicy: RoutingPolicy = RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE,
+  val routingPolicy: RoutingPolicy = RoutingPolicy.ON_DEVICE_ONLY,
   val nodes: Map<ServiceKind, ServiceNodeConfig> = ServiceMeshDefaults.defaultConfigs(),
 )
 

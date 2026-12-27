@@ -27,6 +27,7 @@ kotlin {
 
 dependencies {
   api(project(":core:contracts"))
+  api(project(":core:spi"))
   api(libs.xybrid.kotlin)
   implementation(libs.kotlinx.coroutines.android)
   testImplementation(libs.junit)

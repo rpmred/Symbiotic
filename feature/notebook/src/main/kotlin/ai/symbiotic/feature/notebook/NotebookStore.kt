@@ -35,6 +35,7 @@ class NotebookStore(private val db: SqlDatabase) {
   /** The id is the digest of the content, so adding the same document twice keeps one copy. */
   fun add(title: String, text: String): NotebookSource {
     require(text.isNotBlank()) { "The document is empty" }
+    require(text.length <= MAX_CHARS) { "The document is longer than $MAX_CHARS characters" }
     val source = NotebookSource(Digest.ofParts(title, text).sha256Hex, title, text)
     db.transaction {
       if (get(source.id) != null) return@transaction
@@ -128,6 +129,9 @@ class NotebookStore(private val db: SqlDatabase) {
 
   private companion object {
     const val MAX_QUERY_WORDS = 32
+
+    /** Android cannot read a row larger than two megabytes. */
+    const val MAX_CHARS = 400_000
     val vectorSerializer = ListSerializer(Float.serializer())
   }
 }

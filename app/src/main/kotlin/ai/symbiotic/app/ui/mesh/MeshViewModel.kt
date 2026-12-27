@@ -6,8 +6,6 @@ import ai.symbiotic.core.contracts.AvatarEngineStatus
 import ai.symbiotic.core.contracts.DuplexEvent
 import ai.symbiotic.core.contracts.DuplexSession
 import ai.symbiotic.core.contracts.KnowledgeSearchHit
-import ai.symbiotic.core.contracts.MediaGraphEvent
-import ai.symbiotic.core.contracts.MediaOutputRef
 import ai.symbiotic.core.contracts.MediaQueueStatus
 import ai.symbiotic.core.contracts.NotebookSummary
 import ai.symbiotic.core.contracts.RoutingPolicy
@@ -17,10 +15,28 @@ import ai.symbiotic.core.contracts.ServiceNodeConfig
 import ai.symbiotic.core.contracts.SourceIngestRequest
 import ai.symbiotic.core.contracts.SpeechSynthesisRequest
 import ai.symbiotic.core.contracts.VoiceDescriptor
+import ai.symbiotic.core.contracts.mesh.ConversationConfig
+import ai.symbiotic.core.contracts.mesh.ConversationInput
+import ai.symbiotic.core.contracts.mesh.ConversationOutput
+import ai.symbiotic.core.contracts.mesh.ExecutionLocation
+import ai.symbiotic.core.contracts.mesh.GenerateImage
+import ai.symbiotic.core.contracts.mesh.GenerateImageInput
+import ai.symbiotic.core.contracts.mesh.GenerateImageOutput
+import ai.symbiotic.core.contracts.mesh.JobHandle
+import ai.symbiotic.core.contracts.mesh.LiveSession
+import ai.symbiotic.core.contracts.mesh.PrivacyScope
+import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.mesh.SessionAdmission
+import ai.symbiotic.core.contracts.mesh.SessionOptions
+import ai.symbiotic.core.contracts.mesh.VoiceConversation
+import ai.symbiotic.core.contracts.mesh.orThrow
+import ai.symbiotic.core.providers.ComfyTemplate
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,10 +44,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class MeshUiState(
   val sharedHost: String = "127.0.0.1",
-  val routingPolicy: RoutingPolicy = RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE,
+  val routingPolicy: RoutingPolicy = RoutingPolicy.ON_DEVICE_ONLY,
   val configs: Map<ServiceKind, ServiceNodeConfig> = emptyMap(),
   val health: Map<ServiceKind, ServiceHealth> = emptyMap(),
   val probingKinds: Set<ServiceKind> = emptySet(),
@@ -49,10 +66,7 @@ data class MeshUiState(
   val searchHits: List<KnowledgeSearchHit> = emptyList(),
   // ComfyUI workspace state
   val comfyQueue: MediaQueueStatus? = null,
-  val comfyClientId: String = UUID.randomUUID().toString(),
-  val comfyLastPromptId: String? = null,
-  val comfyEvents: List<String> = emptyList(),
-  val comfyOutputs: List<MediaOutputRef> = emptyList(),
+  val comfyImage: File? = null,
   // Duplex (AIRI / Sophon) live session state
   val duplexConnectedKind: ServiceKind? = null,
   val duplexLog: List<String> = emptyList(),
@@ -76,8 +90,8 @@ class MeshViewModel(
   val uiState: StateFlow<MeshUiState> = _uiState.asStateFlow()
 
   private var activeDuplexSession: DuplexSession? = null
+  private var conversation: LiveSession<ConversationInput, ConversationOutput>? = null
   private var duplexJob: Job? = null
-  private var comfyWsJob: Job? = null
 
   init {
     viewModelScope.launch {
@@ -202,7 +216,7 @@ class MeshViewModel(
     )
     container.audioBridge.playAudio(audio.bytes, audio.mimeType, audio.sampleRateHz)
     _uiState.update {
-      it.copy(lastActionStatus = "Playing ${audio.bytes.size} bytes from ${audio.provider.displayName}")
+      it.copy(lastActionStatus = "Playing ${audio.bytes.size} bytes from ${audio.provider.label()}")
     }
   }
 
@@ -223,7 +237,7 @@ class MeshViewModel(
     _uiState.update {
       it.copy(
         lastTranscript = result.text,
-        lastActionStatus = "Transcribed via ${result.provider.displayName}",
+        lastActionStatus = "Transcribed via ${result.provider.label()}",
       )
     }
   }
@@ -309,7 +323,7 @@ class MeshViewModel(
     )
     container.audioBridge.playAudio(res.audio.bytes, res.audio.mimeType, res.audio.sampleRateHz)
     _uiState.update {
-      it.copy(lastActionStatus = "Spoke ${res.hitCount} Open Notebook hit(s) via ${res.audio.provider.displayName}")
+      it.copy(lastActionStatus = "Spoke ${res.hitCount} Open Notebook hit(s) via ${res.audio.provider.label()}")
     }
   }
 
@@ -326,78 +340,56 @@ class MeshViewModel(
     }
   }
 
-  fun submitComfyWorkflow(workflowJson: String) = runTracked("Submitting ComfyUI workflow...") {
-    val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
-    val clientId = _uiState.value.comfyClientId
-    startComfyEventListener(cfg, clientId)
-    val submission = container.comfyUiAdapter.submitWorkflow(cfg, workflowJson, clientId)
-    _uiState.update {
-      it.copy(
-        comfyLastPromptId = submission.promptId,
-        comfyEvents = (listOf("Submitted prompt ${submission.promptId}") + it.comfyEvents).take(25),
-        lastActionStatus = "Queued ComfyUI prompt ${submission.promptId}",
-      )
+  private var imageJob: JobHandle<Float, GenerateImageOutput>? = null
+
+  /** Runs a reviewed template. The host owns the job, so it can be cancelled and leaves a receipt. */
+  fun generateImage(prompt: String, checkpoint: String) = runTracked("Generating an image in ComfyUI...") {
+    val job = container.host.submit(
+      GenerateImage,
+      GenerateImageInput(
+        templateId = ComfyTemplate.textToImage.id,
+        prompt = prompt,
+        seed = System.nanoTime() and Long.MAX_VALUE,
+        parameters = if (checkpoint.isBlank()) emptyMap() else mapOf("checkpoint" to checkpoint.trim()),
+      ),
+      RequestOptions(
+        callerId = "comfy-panel",
+        idempotencyKey = UUID.randomUUID().toString(),
+        // Pressing the button for a named endpoint is the permission to send this prompt there.
+        allowedLocations = listOf(ExecutionLocation.CONFIGURED_SERVICE),
+        inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
+      ),
+    ).orThrow()
+    imageJob = job
+    try {
+      val done = job.await().orThrow()
+      val file = container.artifacts.file(done.value.image)
+      _uiState.update { it.copy(comfyImage = file, lastActionStatus = "ComfyUI finished in ${done.receipt.totalMs} ms") }
+    } finally {
+      imageJob = null
     }
   }
 
-  fun fetchComfyOutputs(promptId: String) = runTracked("Fetching ComfyUI history outputs...") {
-    val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
-    val refs = container.comfyUiAdapter.fetchHistoryOutputs(cfg, promptId)
-    _uiState.update {
-      it.copy(
-        comfyOutputs = refs,
-        lastActionStatus = "Loaded ${refs.size} output artifact(s) for $promptId",
-      )
-    }
+  fun cancelImage() {
+    val job = imageJob ?: return
+    viewModelScope.launch { job.cancel() }
   }
 
-  fun interruptComfy() = runTracked("Interrupting ComfyUI...") {
-    val cfg = container.registry.configFor(ServiceKind.COMFY_UI)
-    container.comfyUiAdapter.interrupt(cfg)
-    _uiState.update { it.copy(lastActionStatus = "Sent interrupt signal to ComfyUI") }
-  }
-
-  fun sendComfyOutputToLocAvatar(ref: MediaOutputRef) = runTracked("Sending ComfyUI image to LocAvatar portrait...") {
-    container.orchestrator.sendComfyOutputToAvatarPortrait(ref)
-    _uiState.update { it.copy(lastActionStatus = "Uploaded ${ref.filename} to LocAvatar portrait") }
-  }
-
-  private fun startComfyEventListener(cfg: ServiceNodeConfig, clientId: String) {
-    comfyWsJob?.cancel()
-    comfyWsJob = viewModelScope.launch {
-      runCatching {
-        container.comfyUiAdapter.observeEvents(cfg, clientId).collect { evt ->
-          val line = when (evt) {
-            is MediaGraphEvent.QueueRemaining -> "Queue remaining: ${evt.remaining}"
-            is MediaGraphEvent.NodeExecuting -> "Executing node ${evt.nodeId ?: "idle"}"
-            is MediaGraphEvent.SamplingProgress -> "Step ${evt.value}/${evt.max}"
-            is MediaGraphEvent.Completed -> {
-              fetchComfyOutputs(evt.promptId)
-              "Completed prompt ${evt.promptId}"
-            }
-            is MediaGraphEvent.RawEvent -> "Event: ${evt.type}"
-          }
-          _uiState.update { it.copy(comfyEvents = (listOf(line) + it.comfyEvents).take(25)) }
-        }
-      }.onFailure { err ->
-        _uiState.update {
-          it.copy(comfyEvents = (listOf("WS closed: ${err.message ?: "disconnected"}") + it.comfyEvents).take(25))
-        }
-      }
-    }
+  fun sendImageToLocAvatar() = runTracked("Sending the image to LocAvatar...") {
+    val file = requireNotNull(_uiState.value.comfyImage) { "Generate an image first" }
+    val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+    container.locAvatarAdapter.uploadPortrait(container.registry.configFor(ServiceKind.LOCAVATAR), bytes, "portrait.png")
+    _uiState.update { it.copy(lastActionStatus = "Uploaded the image to LocAvatar") }
   }
 
   // -------------------- AIRI & Sophon Duplex --------------------
 
   fun connectDuplex(kind: ServiceKind, pathOverride: String? = null) = runTracked("Connecting to ${kind.displayName}...") {
     disconnectDuplex()
-    val cfg = container.registry.configFor(kind)
-    val adapter = when (kind) {
-      ServiceKind.AIRI -> container.airiAdapter
-      ServiceKind.SOPHON_REALTIME -> container.sophonAdapter
-      else -> error("${kind.displayName} does not support realtime duplex sessions")
-    }
-    val session = adapter.openSession(cfg, pathOverride)
+    if (kind == ServiceKind.SOPHON_REALTIME) return@runTracked openConversation()
+    require(kind == ServiceKind.AIRI) { "${kind.displayName} does not support realtime duplex sessions" }
+    // AIRI's server is a chat peer, not an inference provider, so the host has nothing to schedule here.
+    val session = container.airiAdapter.openSession(container.registry.configFor(kind), pathOverride)
     activeDuplexSession = session
     _uiState.update { it.copy(duplexConnectedKind = kind, duplexLog = listOf("Session opened for ${kind.displayName}")) }
     duplexJob = viewModelScope.launch {
@@ -417,21 +409,63 @@ class MeshViewModel(
     }
   }
 
+  private suspend fun openConversation() {
+    val admission = container.host.openSession(
+      VoiceConversation,
+      ConversationConfig(),
+      SessionOptions(
+        callerId = "duplex-panel",
+        allowedLocations = listOf(ExecutionLocation.CONFIGURED_SERVICE),
+        inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
+        owner = viewModelScope.coroutineContext[Job],
+      ),
+    )
+    val session = when (admission) {
+      is SessionAdmission.Opened -> admission.session
+      is SessionAdmission.Overloaded -> error("The host is busy (${admission.scope})")
+      is SessionAdmission.Rejected -> error(admission.reason)
+    }
+    conversation = session
+    logDuplex("Session opened for ${ServiceKind.SOPHON_REALTIME.displayName}")
+    _uiState.update { it.copy(duplexConnectedKind = ServiceKind.SOPHON_REALTIME) }
+    duplexJob = viewModelScope.launch {
+      session.output.collect { packet ->
+        when (val output = packet.value) {
+          is ConversationOutput.Heard -> logDuplex("Heard: ${output.text}")
+          is ConversationOutput.TurnDone -> logDuplex("Reply: ${output.reply}")
+          is ConversationOutput.TurnFailed -> logDuplex("Failed: ${output.message}")
+          is ConversationOutput.Speech, is ConversationOutput.Token -> Unit
+        }
+      }
+      val receipt = session.awaitEnd()
+      logDuplex("Ended: ${receipt.endReason}")
+      _uiState.update { it.copy(duplexConnectedKind = null) }
+    }
+  }
+
+  private fun logDuplex(line: String) = _uiState.update { it.copy(duplexLog = (listOf(line) + it.duplexLog).take(30)) }
+
   fun sendDuplexText(text: String) = runTracked("Sending message...") {
-    val session = requireNotNull(activeDuplexSession) { "Connect a duplex session first" }
-    session.sendText(text)
+    val live = conversation
+    if (live != null) {
+      live.send(ConversationInput.Text(text), System.nanoTime() / 1_000)
+    } else {
+      requireNotNull(activeDuplexSession) { "Connect a duplex session first" }.sendText(text)
+    }
     _uiState.update { it.copy(duplexLog = (listOf("you: $text") + it.duplexLog).take(30)) }
   }
 
   fun interruptDuplex() = runTracked("Sending interrupt...") {
-    val session = requireNotNull(activeDuplexSession) { "No active duplex session" }
-    session.interrupt()
+    val live = conversation
+    if (live != null) live.interrupt() else requireNotNull(activeDuplexSession) { "No active duplex session" }.interrupt()
     _uiState.update { it.copy(duplexLog = (listOf("Sent barge-in interrupt") + it.duplexLog).take(30)) }
   }
 
   fun disconnectDuplex() {
     duplexJob?.cancel()
     duplexJob = null
+    conversation?.let { live -> viewModelScope.launch { live.close() } }
+    conversation = null
     val session = activeDuplexSession
     activeDuplexSession = null
     if (session != null) {
@@ -445,7 +479,7 @@ class MeshViewModel(
   // -------------------- Xybrid On-Device --------------------
 
   fun downloadXybridModel(modelId: String) = runTracked("Downloading Xybrid model '$modelId'...") {
-    val extracted = container.xybridAdapter.downloadAndLoadModel(modelId)
+    val extracted = container.xybridAdapter.downloadModel(modelId)
     container.registry.probe(ServiceKind.XYBRID)
     _uiState.update {
       it.copy(
@@ -455,9 +489,9 @@ class MeshViewModel(
     }
   }
 
-  fun releaseXybridMemory() {
-    val released = container.xybridAdapter.releaseIdleModels()
-    _uiState.update { it.copy(lastActionStatus = "Released $released idle Xybrid model(s)", lastError = null) }
+  fun releaseIdleModels() = runTracked("Releasing idle models...") {
+    val released = container.host.evictIdleModels()
+    _uiState.update { it.copy(lastActionStatus = "Released $released idle model(s)") }
   }
 
   // -------------------- LocAvatar --------------------
@@ -498,10 +532,11 @@ class MeshViewModel(
   override fun onCleared() {
     super.onCleared()
     disconnectDuplex()
-    comfyWsJob?.cancel()
     container.audioBridge.stopPlayback()
     container.audioBridge.stopRecordingAndBuildWav()
   }
+
+  private fun ServiceKind?.label() = this?.displayName ?: "Android's own voice"
 
   class Factory(private val container: SymbioticContainer) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")

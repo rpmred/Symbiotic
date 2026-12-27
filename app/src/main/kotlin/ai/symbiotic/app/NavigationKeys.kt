@@ -8,4 +8,7 @@ import kotlinx.serialization.Serializable
 data object MeshHubRoute : NavKey
 
 @Serializable
+data object InferenceRoute : NavKey
+
+@Serializable
 data class ServiceWorkspaceRoute(val serviceKind: ServiceKind) : NavKey

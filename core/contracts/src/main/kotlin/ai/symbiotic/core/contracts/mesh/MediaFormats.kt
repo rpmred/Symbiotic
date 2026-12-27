@@ -83,3 +83,34 @@ class WavAudio(val sampleRateHz: Int, val pcm16: ByteArray) {
     private fun ByteArray.tag(at: Int) = String(this, at, 4, Charsets.US_ASCII)
   }
 }
+
+/** Converts interleaved PCM16 of any rate and channel count to mono at [targetRateHz], piece by piece. */
+class MonoResampler(private val sourceRateHz: Int, private val channels: Int, private val targetRateHz: Int) {
+  private var previous = 0f
+  private var started = false
+  private var framesRead = 0L
+  private var framesWritten = 0L
+
+  fun append(pcm: ShortArray): ByteArray {
+    val frames = pcm.size / channels
+    val output = ByteBuffer.allocate(((frames.toLong() * targetRateHz / sourceRateHz + 2) * 2).toInt()).order(ByteOrder.LITTLE_ENDIAN)
+    repeat(frames) { f ->
+      var sum = 0
+      repeat(channels) { c -> sum += pcm[f * channels + c] }
+      val current = sum.toFloat() / channels
+      if (!started) {
+        previous = current
+        started = true
+      }
+      // Emit every output sample that falls between the previous input frame and this one.
+      while (framesWritten * sourceRateHz <= framesRead * targetRateHz) {
+        val position = framesWritten.toDouble() * sourceRateHz / targetRateHz - (framesRead - 1)
+        output.putShort((previous + (current - previous) * position).toInt().toShort())
+        framesWritten++
+      }
+      previous = current
+      framesRead++
+    }
+    return output.array().copyOf(output.position())
+  }
+}

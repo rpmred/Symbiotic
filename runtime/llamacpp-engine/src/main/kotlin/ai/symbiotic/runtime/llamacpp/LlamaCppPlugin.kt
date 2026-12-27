@@ -11,6 +11,7 @@ import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
 import ai.symbiotic.core.contracts.mesh.JsonSchemas
 import ai.symbiotic.core.contracts.mesh.Operation
+import ai.symbiotic.core.contracts.mesh.ReasoningFilter
 import ai.symbiotic.core.spi.ArtifactAccess
 import ai.symbiotic.core.spi.CancelSignal
 import ai.symbiotic.core.spi.DeviceInfo
@@ -132,9 +133,10 @@ class LlamaCppPlugin(
       try {
         val text = StringBuilder()
         val decoder = Utf8Stream()
+        val filter = ReasoningFilter()
         while (true) {
           val bytes = LlamaNative.nextToken(generation)
-          val piece = if (bytes == null) decoder.finish() else decoder.append(bytes)
+          val piece = if (bytes == null) filter.append(decoder.finish()) + filter.finish() else filter.append(decoder.append(bytes))
           if (piece.isNotEmpty()) {
             text.append(piece)
             emit(piece)
@@ -142,7 +144,7 @@ class LlamaCppPlugin(
           if (bytes == null) break
         }
         val (promptTokens, outputTokens, ended) = LlamaNative.generationStats(generation)
-        val clean = JsonSchemas.stripReasoning(text.toString()).trim()
+        val clean = text.toString().trim()
         return PluginResult.Completed(
           GenerateTextOutput(
             clean,

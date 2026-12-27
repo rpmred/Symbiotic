@@ -457,74 +457,60 @@ private fun OpenNotebookPanel(uiState: MeshUiState, viewModel: MeshViewModel) {
 
 @Composable
 private fun ComfyUiPanel(uiState: MeshUiState, viewModel: MeshViewModel) {
-  var workflowJson by rememberSaveable { mutableStateOf("") }
+  var prompt by rememberSaveable { mutableStateOf("") }
+  var checkpoint by rememberSaveable { mutableStateOf("") }
 
   ElevatedCard(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text("Workflow Execution", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        FilledTonalButton(onClick = { viewModel.refreshComfyQueue() }, modifier = Modifier.weight(1f)) {
-          Text("Refresh Queue")
-        }
-        OutlinedButton(onClick = { viewModel.interruptComfy() }, modifier = Modifier.weight(1f)) {
-          Text("Interrupt")
-        }
-      }
-
-      uiState.comfyQueue?.let { q ->
-        Text("Queue: ${q.runningCount} running · ${q.pendingCount} pending", style = MaterialTheme.typography.bodySmall)
-      }
+      Text("Generate an image", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
       OutlinedTextField(
-        value = workflowJson,
-        onValueChange = { workflowJson = it },
-        label = { Text("ComfyUI API Workflow JSON") },
-        minLines = 4,
+        value = prompt,
+        onValueChange = { prompt = it },
+        label = { Text("Prompt") },
+        minLines = 2,
         modifier = Modifier.fillMaxWidth(),
       )
-      Button(
-        onClick = { viewModel.submitComfyWorkflow(workflowJson) },
-        enabled = workflowJson.isNotBlank(),
+      OutlinedTextField(
+        value = checkpoint,
+        onValueChange = { checkpoint = it },
+        label = { Text("Checkpoint file (optional)") },
+        singleLine = true,
         modifier = Modifier.fillMaxWidth(),
-      ) {
-        Text("Submit & Watch WebSocket")
-      }
-
-      uiState.comfyLastPromptId?.let { promptId ->
-        FilledTonalButton(
-          onClick = { viewModel.fetchComfyOutputs(promptId) },
-          modifier = Modifier.fillMaxWidth(),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Button(
+          onClick = { viewModel.generateImage(prompt, checkpoint) },
+          enabled = prompt.isNotBlank() && uiState.busyMessage == null,
+          modifier = Modifier.weight(1f),
         ) {
-          Text("Load Outputs ($promptId)")
+          Text("Generate")
+        }
+        OutlinedButton(onClick = { viewModel.cancelImage() }, modifier = Modifier.weight(1f)) {
+          Text("Cancel")
         }
       }
 
-      uiState.comfyOutputs.forEach { ref ->
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          AsyncImage(
-            model = ref.viewUrl,
-            contentDescription = ref.filename,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(220.dp),
-          )
-          FilledTonalButton(
-            onClick = { viewModel.sendComfyOutputToLocAvatar(ref) },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text("Send Portrait to LocAvatar")
-          }
+      uiState.comfyImage?.let { image ->
+        AsyncImage(
+          model = image,
+          contentDescription = "Generated image",
+          contentScale = ContentScale.Fit,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(320.dp),
+        )
+        FilledTonalButton(onClick = { viewModel.sendImageToLocAvatar() }, modifier = Modifier.fillMaxWidth()) {
+          Text("Send Portrait to LocAvatar")
         }
       }
 
-      if (uiState.comfyEvents.isNotEmpty()) {
-        HorizontalDivider()
-        Text("Live WebSocket Events", style = MaterialTheme.typography.titleSmall)
-        uiState.comfyEvents.take(8).forEach { line ->
-          Text(line, style = MaterialTheme.typography.bodySmall)
-        }
+      HorizontalDivider()
+      FilledTonalButton(onClick = { viewModel.refreshComfyQueue() }, modifier = Modifier.fillMaxWidth()) {
+        Text("Refresh Queue")
+      }
+      uiState.comfyQueue?.let { q ->
+        Text("Queue: ${q.runningCount} running · ${q.pendingCount} pending", style = MaterialTheme.typography.bodySmall)
       }
     }
   }
@@ -615,7 +601,7 @@ private fun XybridPanel(uiState: MeshUiState, viewModel: MeshViewModel) {
           Text("Download Model")
         }
         OutlinedButton(
-          onClick = { viewModel.releaseXybridMemory() },
+          onClick = { viewModel.releaseIdleModels() },
           modifier = Modifier.weight(1f),
         ) {
           Text("Release Memory")

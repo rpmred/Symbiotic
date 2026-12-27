@@ -14,7 +14,7 @@ dependencies {
 }
 
 // Builds the same C++ for this machine, so the JNI layer is tested without a phone.
-val buildHostLibrary by tasks.registering(Exec::class) {
+val buildHostLibrary = tasks.register<Exec>("buildHostLibrary") {
   val output = layout.buildDirectory.dir("host-native")
   inputs.dir("src/main/cpp")
   outputs.dir(output)

@@ -103,9 +103,10 @@ class InferenceHost(
 
   // ---- Public API ------------------------------------------------------------------------------
 
-  /** Reconciles jobs the last process left unfinished. Call once, before the first request. */
+  /** Reconciles jobs the last process left unfinished. Call once, when the process starts. */
   suspend fun start() = admission.withLock {
     for (record in journal.unfinished()) {
+      if (running.containsKey(record.id)) continue
       val operation = operationsById[record.operationId]
       val input = record.inputJson
       if (operation == null || input == null || record.options.persistence == PersistenceClass.PROCESS_BOUND) {

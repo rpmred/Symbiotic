@@ -4,6 +4,9 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+// Recorded with every receipt, so a measurement can be traced to the code that produced it.
+val gitCommit = providers.exec { commandLine("git", "rev-parse", "--short=12", "HEAD") }.standardOutput.asText.map { it.trim() }
+
 android {
   namespace = "ai.symbiotic.app"
   compileSdk {
@@ -19,6 +22,7 @@ android {
     versionCode = 1
     versionName = "0.1.0-alpha01"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField("String", "GIT_COMMIT", "\"${gitCommit.get()}\"")
   }
 
   buildTypes {
@@ -54,6 +58,11 @@ kotlin {
 dependencies {
   // Symbiotic Core & Adapters
   implementation(project(":core:contracts"))
+  implementation(project(":core:domain"))
+  implementation(project(":core:host"))
+  implementation(project(":core:peer"))
+  implementation(project(":core:providers"))
+  implementation(project(":core:workflow"))
   implementation(project(":core:transport"))
   implementation(project(":core:registry"))
   implementation(project(":adapter:voicebox"))
@@ -62,6 +71,11 @@ dependencies {
   implementation(project(":adapter:airi"))
   implementation(project(":adapter:xybrid"))
   implementation(project(":adapter:frontier"))
+  implementation(project(":engine:media3"))
+  implementation(project(":feature:companion"))
+  implementation(project(":feature:notebook"))
+  implementation(project(":runtime:litertlm"))
+  implementation(project(":runtime:llamacpp"))
 
   // Compose BOM (2026.12.00)
   val composeBom = platform(libs.androidx.compose.bom)
@@ -75,6 +89,8 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.datastore.preferences)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.okhttp)
   implementation(libs.kotlinx.coroutines.android)
 
   // Jetpack Compose & Material 3

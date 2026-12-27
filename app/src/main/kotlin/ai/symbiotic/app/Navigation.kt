@@ -1,5 +1,7 @@
 package ai.symbiotic.app
 
+import ai.symbiotic.app.ui.inference.InferenceScreen
+import ai.symbiotic.app.ui.inference.InferenceViewModel
 import ai.symbiotic.app.ui.mesh.MeshHubScreen
 import ai.symbiotic.app.ui.mesh.MeshViewModel
 import ai.symbiotic.app.ui.mesh.ServiceWorkspaceScreen
@@ -30,7 +32,13 @@ fun MainNavigation() {
           onSelectRoutingPolicy = meshViewModel::setRoutingPolicy,
           onProbeAll = meshViewModel::probeAll,
           onOpenService = { kind -> backStack.add(ServiceWorkspaceRoute(kind)) },
+          onOpenInference = { backStack.add(InferenceRoute) },
         )
+      }
+      entry<InferenceRoute> {
+        val viewModel: InferenceViewModel = viewModel(factory = InferenceViewModel.Factory(app.container))
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        InferenceScreen(state = state, viewModel = viewModel, onBack = { backStack.removeLastOrNull() })
       }
       entry<ServiceWorkspaceRoute> { route ->
         ServiceWorkspaceScreen(
