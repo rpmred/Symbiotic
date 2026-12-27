@@ -54,11 +54,12 @@ class ProjectStoreAndCompilerTest {
     // Undo / redo
     assertTrue(store.canUndo)
     store.undo()
-    assertEquals(0L, store.project.value.revision)
+    assertEquals("Undo is a new revision, so an old base can never match again", 2L, store.project.value.revision)
     assertTrue(store.project.value.beats[1].cutaways.isEmpty())
     store.redo()
-    assertEquals(1L, store.project.value.revision)
+    assertEquals(3L, store.project.value.revision)
     assertEquals(1, store.project.value.beats[1].cutaways.size)
+    assertEquals(store.project.value, ProjectStore.replay(initial, store.commandLog))
   }
 
   @Test
