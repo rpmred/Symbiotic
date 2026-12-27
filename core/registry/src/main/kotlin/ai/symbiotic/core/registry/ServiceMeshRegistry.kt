@@ -11,12 +11,28 @@ import ai.symbiotic.core.contracts.ServiceNodeConfig
 import ai.symbiotic.core.contracts.ServiceReachability
 import ai.symbiotic.core.contracts.SourceIngestRequest
 import ai.symbiotic.core.contracts.SourceSummary
-import ai.symbiotic.core.contracts.SpeechRecognitionCapability
-import ai.symbiotic.core.contracts.SpeechSynthesisCapability
 import ai.symbiotic.core.contracts.SpeechSynthesisRequest
 import ai.symbiotic.core.contracts.SymbioticServiceAdapter
 import ai.symbiotic.core.contracts.TranscriptResult
+import ai.symbiotic.core.contracts.TranscriptSegment
 import ai.symbiotic.core.contracts.VideoAvatarCapability
+import ai.symbiotic.core.contracts.mesh.ArtifactStore
+import ai.symbiotic.core.contracts.mesh.ExecutionLocation
+import ai.symbiotic.core.contracts.mesh.JobPriority
+import ai.symbiotic.core.contracts.mesh.MeshClient
+import ai.symbiotic.core.contracts.mesh.PersistenceClass
+import ai.symbiotic.core.contracts.mesh.PrivacyScope
+import ai.symbiotic.core.contracts.mesh.Receipt
+import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.mesh.Synthesize
+import ai.symbiotic.core.contracts.mesh.SynthesizeInput
+import ai.symbiotic.core.contracts.mesh.Transcribe
+import ai.symbiotic.core.contracts.mesh.TranscribeInput
+import ai.symbiotic.core.contracts.mesh.orThrow
+import ai.symbiotic.core.contracts.mesh.putBytes
+import ai.symbiotic.core.contracts.mesh.readBytes
+import java.util.UUID
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -24,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 object ServiceMeshDefaults {
   const val DEFAULT_HOST = "127.0.0.1"
@@ -64,7 +81,7 @@ object ServiceMeshDefaults {
 class ServiceMeshRegistry(
   adapters: List<SymbioticServiceAdapter>,
   initialConfigs: Map<ServiceKind, ServiceNodeConfig> = ServiceMeshDefaults.defaultConfigs(),
-  initialRoutingPolicy: RoutingPolicy = RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE,
+  initialRoutingPolicy: RoutingPolicy = RoutingPolicy.ON_DEVICE_ONLY,
 ) {
   private val adapterMap: Map<ServiceKind, SymbioticServiceAdapter> = adapters.associateBy { it.kind }
 
@@ -148,82 +165,71 @@ data class ResearchToSpeechResult(
   val hitCount: Int,
 )
 
+/** Where speech may run for a routing choice the user made in settings. */
+private fun RoutingPolicy.locations(): List<ExecutionLocation> = when (this) {
+  RoutingPolicy.HOST_ONLY -> listOf(ExecutionLocation.CONFIGURED_SERVICE)
+  RoutingPolicy.ON_DEVICE_ONLY -> listOf(ExecutionLocation.ON_DEVICE)
+  RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE -> listOf(ExecutionLocation.CONFIGURED_SERVICE, ExecutionLocation.ON_DEVICE)
+}
+
+/** Choosing a policy that includes the host is the user's permission to send speech and text there. */
+private fun RoutingPolicy.scope(): PrivacyScope =
+  if (this == RoutingPolicy.ON_DEVICE_ONLY) PrivacyScope.DEVICE_ONLY else PrivacyScope.PAIRED_PEER_ALLOWED
+
 /**
- * Cross-project orchestrator composing the 6 capability contracts across independent services
- * without modifying upstream servers.
+ * Composes services into user-facing pipelines. Every inference step goes through [mesh], so this
+ * class never loads a model, retries on its own or calls a speech adapter.
  */
 class SymbioticOrchestrator(
   private val registry: ServiceMeshRegistry,
+  private val mesh: MeshClient,
+  private val artifacts: ArtifactStore,
 ) {
   suspend fun synthesizeSpeech(request: SpeechSynthesisRequest): AudioPayload {
-    val policy = registry.routingPolicy.value
-    val voiceboxAdapter = registry.capabilityFor<SpeechSynthesisCapability>(ServiceKind.VOICEBOX)
-    val xybridAdapter = registry.capabilityFor<SpeechSynthesisCapability>(ServiceKind.XYBRID)
-    val voiceboxCfg = registry.configFor(ServiceKind.VOICEBOX)
-    val xybridCfg = registry.configFor(ServiceKind.XYBRID)
-
-    return when (policy) {
-      RoutingPolicy.HOST_ONLY -> {
-        requireNotNull(voiceboxAdapter) { "Voicebox adapter not registered" }
-        voiceboxAdapter.synthesize(voiceboxCfg, request)
-      }
-      RoutingPolicy.ON_DEVICE_ONLY -> {
-        requireNotNull(xybridAdapter) { "Xybrid on-device adapter not registered" }
-        xybridAdapter.synthesize(xybridCfg, request)
-      }
-      RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE -> {
-        val primaryError = if (voiceboxAdapter != null && voiceboxCfg.enabled && voiceboxCfg.baseUrl.isNotBlank()) {
-          runCatching { return voiceboxAdapter.synthesize(voiceboxCfg, request) }.exceptionOrNull()
-        } else {
-          null
-        }
-        val xybridHealth = registry.health.value[ServiceKind.XYBRID]
-        if (xybridAdapter != null && xybridCfg.enabled && xybridHealth?.reachability == ServiceReachability.ON_DEVICE_READY) {
-          xybridAdapter.synthesize(xybridCfg, request)
-        } else {
-          throw primaryError ?: IllegalStateException("Neither Voicebox host nor on-device Xybrid is ready")
-        }
-      }
-    }
+    val input = SynthesizeInput(request.text, request.voiceId, request.speed, request.instructions)
+    val done = mesh.submit(Synthesize, input, options()).orThrow().await().orThrow()
+    return AudioPayload(
+      bytes = artifacts.readBytes(done.value.audio),
+      mimeType = done.value.audio.mimeType,
+      sampleRateHz = done.value.sampleRateHz,
+      provider = done.receipt.kind(),
+      voiceId = request.voiceId,
+    )
   }
 
   suspend fun transcribeSpeech(
     audioBytes: ByteArray,
-    fileName: String = "dictation.wav",
+    mimeType: String = "audio/wav",
     language: String? = null,
   ): TranscriptResult {
-    val policy = registry.routingPolicy.value
-    val voiceboxAdapter = registry.capabilityFor<SpeechRecognitionCapability>(ServiceKind.VOICEBOX)
-    val xybridAdapter = registry.capabilityFor<SpeechRecognitionCapability>(ServiceKind.XYBRID)
-    val voiceboxCfg = registry.configFor(ServiceKind.VOICEBOX)
-    val xybridCfg = registry.configFor(ServiceKind.XYBRID)
-
-    return when (policy) {
-      RoutingPolicy.HOST_ONLY -> {
-        requireNotNull(voiceboxAdapter) { "Voicebox adapter not registered" }
-        voiceboxAdapter.transcribe(voiceboxCfg, audioBytes, fileName = fileName, language = language)
-      }
-      RoutingPolicy.ON_DEVICE_ONLY -> {
-        requireNotNull(xybridAdapter) { "Xybrid on-device adapter not registered" }
-        xybridAdapter.transcribe(xybridCfg, audioBytes, fileName = fileName, language = language)
-      }
-      RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE -> {
-        val primaryError = if (voiceboxAdapter != null && voiceboxCfg.enabled && voiceboxCfg.baseUrl.isNotBlank()) {
-          runCatching {
-            return voiceboxAdapter.transcribe(voiceboxCfg, audioBytes, fileName = fileName, language = language)
-          }.exceptionOrNull()
-        } else {
-          null
-        }
-        val xybridHealth = registry.health.value[ServiceKind.XYBRID]
-        if (xybridAdapter != null && xybridCfg.enabled && xybridHealth?.reachability == ServiceReachability.ON_DEVICE_READY) {
-          xybridAdapter.transcribe(xybridCfg, audioBytes, fileName = fileName, language = language)
-        } else {
-          throw primaryError ?: IllegalStateException("Neither Voicebox host nor on-device Xybrid is ready")
-        }
-      }
+    val owner = "dictation:${UUID.randomUUID()}"
+    val audio = artifacts.putBytes(audioBytes, mimeType, registry.routingPolicy.value.scope(), owner)
+    try {
+      val done = mesh.submit(Transcribe, TranscribeInput(audio, language), options()).orThrow().await().orThrow()
+      return TranscriptResult(
+        text = done.value.text,
+        language = done.value.language,
+        segments = done.value.segments.map { TranscriptSegment(it.startMs / 1000.0, it.endMs / 1000.0, it.text) },
+        provider = done.receipt.kind(),
+      )
+    } finally {
+      withContext(NonCancellable) { artifacts.release(owner) }
     }
   }
+
+  private fun options(): RequestOptions {
+    val policy = registry.routingPolicy.value
+    return RequestOptions(
+      callerId = "symbiotic.app",
+      idempotencyKey = UUID.randomUUID().toString(),
+      priority = JobPriority.INTERACTIVE,
+      persistence = PersistenceClass.PROCESS_BOUND,
+      allowedLocations = policy.locations(),
+      inlineScope = policy.scope(),
+    )
+  }
+
+  private fun Receipt.kind(): ServiceKind? = ServiceKind.entries.firstOrNull { it.id == pluginId }
 
   /** Pipeline 1: Voicebox/Xybrid STT -> Open Notebook source ingestion. */
   suspend fun dictateToNotebook(

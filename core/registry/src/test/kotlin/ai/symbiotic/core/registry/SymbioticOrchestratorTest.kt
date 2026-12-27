@@ -16,6 +16,18 @@ import ai.symbiotic.core.contracts.SpeechSynthesisCapability
 import ai.symbiotic.core.contracts.SpeechSynthesisRequest
 import ai.symbiotic.core.contracts.TranscriptResult
 import ai.symbiotic.core.contracts.VoiceDescriptor
+import ai.symbiotic.core.contracts.mesh.JobFailedException
+import ai.symbiotic.core.contracts.storage.SqlDatabase
+import ai.symbiotic.core.contracts.storage.SqlRow
+import ai.symbiotic.core.host.DeviceProfiles
+import ai.symbiotic.core.host.FileArtifactStore
+import ai.symbiotic.core.host.InferenceHost
+import ai.symbiotic.core.host.SqlJobJournal
+import ai.symbiotic.core.providers.RemoteSpeechPlugin
+import ai.symbiotic.core.providers.ServiceInventory
+import ai.symbiotic.core.spi.RuntimePlugin
+import java.sql.DriverManager
+import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,8 +67,10 @@ class SymbioticOrchestratorTest {
         listOf(KnowledgeSearchHit("src:1", "Core", "Unified architecture summary", 0.99))
     }
 
-    val registry = ServiceMeshRegistry(listOf(fakeVoicebox, fakeNotebook))
-    val orchestrator = SymbioticOrchestrator(registry)
+    val registry = ServiceMeshRegistry(
+      listOf(fakeVoicebox, fakeNotebook), initialRoutingPolicy = RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE,
+    )
+    val orchestrator = orchestrator(registry, listOf(RemoteSpeechPlugin(fakeVoicebox) { registry.configFor(ServiceKind.VOICEBOX) }))
 
     val result = orchestrator.dictateToNotebook(
       audioBytes = byteArrayOf(1, 2, 3),
@@ -89,30 +103,61 @@ class SymbioticOrchestratorTest {
   }
 
   @Test
-  fun routingFallsBackToXybridOnlyWhenReady() = runTest {
-    val failingVoicebox = object : SpeechSynthesisCapability {
+  fun speechStaysOnTheDeviceUntilTheUserChoosesTheHost() = runTest {
+    val voicebox = object : SpeechSynthesisCapability, SpeechRecognitionCapability {
       override val kind = ServiceKind.VOICEBOX
-      override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.UNREACHABLE)
+      var online = true
+      override suspend fun probe(config: ServiceNodeConfig) =
+        ServiceHealth(kind, if (online) ServiceReachability.ONLINE else ServiceReachability.UNREACHABLE)
       override suspend fun listVoices(config: ServiceNodeConfig) = emptyList<VoiceDescriptor>()
-      override suspend fun synthesize(config: ServiceNodeConfig, request: SpeechSynthesisRequest): AudioPayload =
-        error("Host offline")
-    }
-    val readyXybrid = object : SpeechSynthesisCapability {
-      override val kind = ServiceKind.XYBRID
-      override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.ON_DEVICE_READY)
-      override suspend fun listVoices(config: ServiceNodeConfig) = listOf(VoiceDescriptor("local", "Local", kind))
       override suspend fun synthesize(config: ServiceNodeConfig, request: SpeechSynthesisRequest) =
-        AudioPayload(byteArrayOf(4, 5), "audio/pcm", 24000, kind, "local")
+        AudioPayload(byteArrayOf(4, 5), "audio/mpeg", null, kind)
+      override suspend fun transcribe(
+        config: ServiceNodeConfig, audioBytes: ByteArray, fileName: String, mimeType: String, language: String?, model: String?,
+      ) = error("not used")
+    }
+    val registry = ServiceMeshRegistry(listOf(voicebox))
+    val orchestrator = orchestrator(registry, listOf(RemoteSpeechPlugin(voicebox) { registry.configFor(ServiceKind.VOICEBOX) }))
+    val request = SpeechSynthesisRequest("Offline check")
+
+    val refused = runCatching { orchestrator.synthesizeSpeech(request) }.exceptionOrNull()
+    assertTrue(refused is JobFailedException)
+    registry.setRoutingPolicy(RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE)
+    assertEquals(ServiceKind.VOICEBOX, orchestrator.synthesizeSpeech(request).provider)
+    voicebox.online = false
+    assertTrue(runCatching { orchestrator.synthesizeSpeech(request) }.isFailure)
+  }
+
+  private fun orchestrator(registry: ServiceMeshRegistry, plugins: List<RuntimePlugin>): SymbioticOrchestrator {
+    val store = FileArtifactStore(createTempDirectory("orchestrator").toFile())
+    val host = InferenceHost(
+      store, SqlJobJournal(MemoryDatabase()), plugins, listOf(ServiceInventory { registry.configs.value }), DeviceProfiles(null, "test"),
+    )
+    return SymbioticOrchestrator(registry, host, store)
+  }
+
+  private class MemoryDatabase : SqlDatabase {
+    private val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
+
+    override fun execute(sql: String, vararg args: Any?) {
+      connection.prepareStatement(sql).use { st ->
+        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
+        st.execute()
+      }
     }
 
-    val registry = ServiceMeshRegistry(
-      adapters = listOf(failingVoicebox, readyXybrid),
-      initialRoutingPolicy = RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE,
-    )
-    registry.probe(ServiceKind.XYBRID)
-    val orchestrator = SymbioticOrchestrator(registry)
+    override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
+      connection.prepareStatement(sql).use { st ->
+        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
+        val rs = st.executeQuery()
+        val row = object : SqlRow {
+          override fun string(column: Int): String? = rs.getString(column + 1)
 
-    val audio = orchestrator.synthesizeSpeech(SpeechSynthesisRequest("Offline check"))
-    assertEquals(ServiceKind.XYBRID, audio.provider)
+          override fun long(column: Int) = rs.getLong(column + 1)
+        }
+        buildList { while (rs.next()) add(map(row)) }
+      }
+
+    override fun <T> transaction(block: () -> T): T = block()
   }
 }

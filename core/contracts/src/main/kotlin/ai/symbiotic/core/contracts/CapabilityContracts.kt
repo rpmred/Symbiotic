@@ -38,7 +38,8 @@ data class AudioPayload(
   val bytes: ByteArray,
   val mimeType: String,
   val sampleRateHz: Int? = null,
-  val provider: ServiceKind,
+  /** Null when a provider that is not one of the named services produced it, such as Android's own voice. */
+  val provider: ServiceKind?,
   val voiceId: String? = null,
 ) {
   override fun equals(other: Any?): Boolean {
@@ -83,7 +84,7 @@ data class TranscriptResult(
   val text: String,
   val language: String? = null,
   val segments: List<TranscriptSegment> = emptyList(),
-  val provider: ServiceKind,
+  val provider: ServiceKind?,
 )
 
 interface SpeechRecognitionCapability : SymbioticServiceAdapter {

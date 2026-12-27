@@ -10,6 +10,9 @@ kotlin {
 dependencies {
   api(project(":core:contracts"))
   api(project(":core:transport"))
+  testImplementation(project(":core:host"))
+  testImplementation(project(":core:providers"))
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.sqlite.jdbc)
 }
