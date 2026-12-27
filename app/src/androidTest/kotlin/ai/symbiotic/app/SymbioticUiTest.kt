@@ -6,6 +6,7 @@ import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.ServiceReachability
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -28,6 +29,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +45,15 @@ class SymbioticUiTest {
   val composeRule = createAndroidComposeRule<MainActivity>()
 
   private val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+  /** Only for this activity: a phone lying on its side would leave the service cards below the fold. */
+  @Before
+  fun showInPortrait() {
+    composeRule.activityRule.scenario.onActivity {
+      it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+    composeRule.waitForIdle()
+  }
 
   @Test
   fun localNetworkAccessIsRequestedExplainedAndGranted() {
@@ -61,7 +72,7 @@ class SymbioticUiTest {
     // 1. This phone's own address is not on the local network, so nothing is asked or shown.
     applyHost("127.0.0.1")
     composeRule.waitForIdle()
-    assertEquals(app.packageName, activePackage())
+    waitUntil("the app to be in front") { activePackage() == app.packageName }
     composeRule.onNodeWithTag("local_network_notice").assertDoesNotExist()
 
     // 2. A local host opens Android's dialog. Refusing keeps the host and says what is blocked.
@@ -181,11 +192,23 @@ class SymbioticUiTest {
     composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.onNodeWithTag(tag).isDisplayed() }
   }
 
-  private fun activePackage(): String? = uiAutomation.rootInActiveWindow?.packageName?.toString()
+  private fun activePackage(): String? = activeWindow()?.packageName?.toString()
+
+  /** Android covers debug builds with a warning when a library is not 16 KB aligned, so it is closed here. */
+  private fun activeWindow(): AccessibilityNodeInfo? {
+    val root = uiAutomation.rootInActiveWindow ?: return null
+    val isWarning = root.packageName == "android" &&
+      root.findAccessibilityNodeInfosByText("Android App Compatibility").isNotEmpty()
+    if (!isWarning) return root
+    root.findAccessibilityNodeInfosByViewId("android:id/button2")
+      .firstOrNull()
+      ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    return null
+  }
 
   private fun tapSystemButton(id: String) {
     waitUntil("the permission dialog button $id") {
-      uiAutomation.rootInActiveWindow
+      activeWindow()
         ?.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/$id")
         ?.firstOrNull()
         ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
