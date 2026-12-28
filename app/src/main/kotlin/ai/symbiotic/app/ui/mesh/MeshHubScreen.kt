@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -59,6 +60,7 @@ fun MeshHubScreen(
   onSelectRoutingPolicy: (RoutingPolicy) -> Unit,
   onProbeAll: () -> Unit,
   onOpenService: (ServiceKind) -> Unit,
+  onOpenStudio: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -77,6 +79,12 @@ fun MeshHubScreen(
       LargeTopAppBar(
         title = { Text("Symbiotic Mesh") },
         actions = {
+          IconButton(
+            onClick = onOpenStudio,
+            modifier = Modifier.testTag("open_studio_button"),
+          ) {
+            Icon(Icons.Default.Movie, contentDescription = "Open Studio")
+          }
           if (isProbingAny) {
             CircularProgressIndicator(
               modifier = Modifier
@@ -163,6 +171,9 @@ fun MeshHubScreen(
                   Text(shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
+            }
+            if (uiState.blockedLocalHosts.isNotEmpty()) {
+              LocalNetworkNotice(hosts = uiState.blockedLocalHosts.values)
             }
             uiState.lastActionStatus?.let { msg ->
               Text(

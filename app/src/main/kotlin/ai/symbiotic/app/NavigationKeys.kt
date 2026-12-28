@@ -9,3 +9,9 @@ data object MeshHubRoute : NavKey
 
 @Serializable
 data class ServiceWorkspaceRoute(val serviceKind: ServiceKind) : NavKey
+
+@Serializable
+data class StudioRoute(
+  val initialVideoPath: String = "",
+  val title: String = "Symbiotic Studio",
+) : NavKey

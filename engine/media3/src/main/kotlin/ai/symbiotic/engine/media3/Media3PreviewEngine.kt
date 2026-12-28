@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 interface PreviewEngine {
   val player: Player?
 
+  @OptIn(UnstableApi::class)
   fun setVideoSurface(surface: Surface, size: Size)
 
   fun addListener(listener: Player.Listener)

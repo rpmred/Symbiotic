@@ -23,8 +23,14 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Debug builds keep every ABI so they still run on x86_64 cloud devices.
+      ndk {
+        //noinspection ChromeOsAbiSupport
+        abiFilters += "arm64-v8a"
+      }
     }
   }
 
@@ -52,10 +58,12 @@ kotlin {
 }
 
 dependencies {
-  // Symbiotic Core & Adapters
+  // Symbiotic Core, Engine & Adapters
   implementation(project(":core:contracts"))
+  implementation(project(":core:domain"))
   implementation(project(":core:transport"))
   implementation(project(":core:registry"))
+  implementation(project(":engine:media3"))
   implementation(project(":adapter:voicebox"))
   implementation(project(":adapter:opennotebook"))
   implementation(project(":adapter:comfyui"))

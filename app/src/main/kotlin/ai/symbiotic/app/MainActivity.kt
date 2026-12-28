@@ -14,6 +14,9 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
+    val studioPath = intent?.getStringExtra(EXTRA_STUDIO_VIDEO_PATH).orEmpty()
+    val studioTitle = intent?.getStringExtra(EXTRA_STUDIO_TITLE).orEmpty().ifBlank { "Symbiotic Studio" }
+
     enableEdgeToEdge()
     setContent {
       SymbioticTheme {
@@ -21,9 +24,17 @@ class MainActivity : ComponentActivity() {
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background,
         ) {
-          MainNavigation()
+          MainNavigation(
+            initialStudioVideoPath = studioPath,
+            initialStudioTitle = studioTitle,
+          )
         }
       }
     }
+  }
+
+  companion object {
+    const val EXTRA_STUDIO_VIDEO_PATH = "studio_video_path"
+    const val EXTRA_STUDIO_TITLE = "studio_title"
   }
 }
