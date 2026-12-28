@@ -14,7 +14,9 @@ import ai.symbiotic.core.domain.ProjectCommand
 import ai.symbiotic.core.domain.ProjectStore
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
+import android.media.ImageReader
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -184,9 +186,24 @@ class Media3RenderSpikeTest {
     assertTrue("PiP export must include mixed audio", hasTrackMimePrefix(exportFile, "audio/"))
 
     // 2. Preview through Media3PreviewEngine (CompositionPlayer + MultipleInputVideoGraph + EOS recycler)
-    val surfaceTexture = SurfaceTexture(false).apply { setDefaultBufferSize(width, height) }
-    val surface = Surface(surfaceTexture)
-    val copyThread = HandlerThread("spike-pip-copy").apply { start() }
+    // Takes every frame as a display would. A surface that nobody reads from fills up and stalls the player.
+    val displayThread = HandlerThread("spike-pip-display").apply { start() }
+    val display = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+    val shownColor = AtomicReference(Color.BLACK)
+    val firstFrame = CountDownLatch(1)
+    display.setOnImageAvailableListener(
+      { reader ->
+        reader.acquireLatestImage()?.use { image ->
+          val plane = image.planes[0]
+          val center = height / 2 * plane.rowStride + width / 2 * plane.pixelStride
+          fun channel(index: Int) = plane.buffer.get(center + index).toInt() and 0xff
+          shownColor.set(Color.rgb(channel(0), channel(1), channel(2)))
+          firstFrame.countDown()
+        }
+      },
+      Handler(displayThread.looper),
+    )
+    val surface = display.surface
     val engine = Media3PreviewEngine(context)
     val failure = AtomicReference<PlaybackException?>()
     val readyLatch = AtomicReference(CountDownLatch(1))
@@ -214,8 +231,9 @@ class Media3RenderSpikeTest {
       assertTrue("PiP preview did not reach READY", readyLatch.get().await(20, TimeUnit.SECONDS))
       assertNull("PiP preview error: ${failure.get()?.message}", failure.get())
       instr.runOnMainSync { engine.play() }
-      Thread.sleep(350L)
-      val previewBeat1GapColor = copyCenterPixel(surface, copyThread)
+      assertTrue("PiP preview showed no frame", firstFrame.await(20, TimeUnit.SECONDS))
+      Thread.sleep(150L)
+      val previewBeat1GapColor = shownColor.get()
 
       // Test A: Continuous playback across Beat 1 -> Beat 2 boundary (no seekTo)
       // A slow device starts late, so follow the player's own clock and allow its frame to arrive after it.
@@ -226,10 +244,11 @@ class Media3RenderSpikeTest {
       }
       val beat2Deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
       while (positionMs() < 1_300L && System.nanoTime() < beat2Deadline) Thread.sleep(20L)
-      var previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
-      while (Color.red(previewBeat2ContinuousColor) > 200 && positionMs() in 1_300L..1_800L) {
+      var previewBeat2ContinuousColor = shownColor.get()
+      val frameDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (Color.red(previewBeat2ContinuousColor) > 200 && System.nanoTime() < frameDeadline) {
         Thread.sleep(20L)
-        previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+        previewBeat2ContinuousColor = shownColor.get()
       }
 
       // Test B: Live seek during active multi-video playback via Media3PreviewEngine.seekTo()
@@ -239,7 +258,7 @@ class Media3RenderSpikeTest {
       assertTrue("Multi-video live seekTo(1400ms) did not reach READY", seekReady.await(20, TimeUnit.SECONDS))
       assertNull("Multi-video live seekTo failed: ${failure.get()?.message}", failure.get())
       Thread.sleep(200L)
-      val previewBeat2LiveSeekColor = copyCenterPixel(surface, copyThread)
+      val previewBeat2LiveSeekColor = shownColor.get()
 
       // Let playback finish to EOS
       assertTrue(
@@ -258,7 +277,7 @@ class Media3RenderSpikeTest {
       assertTrue("Post-EOS replay at 1300ms did not reach READY", replayReady.await(20, TimeUnit.SECONDS))
       assertNull("Post-EOS replay failed: ${failure.get()?.message}", failure.get())
       Thread.sleep(250L)
-      val previewBeat2ReloadSeekColor = copyCenterPixel(surface, copyThread)
+      val previewBeat2ReloadSeekColor = shownColor.get()
 
       // Compare preview vs Transformer export RGB at Beat 1 (gap = Red) and Beat 2 (50% Green over Blue = Teal)!
       val exportColors = sampleExportColorsAt(exportFile, listOf(300_000L, 1_500_000L))
@@ -274,9 +293,8 @@ class Media3RenderSpikeTest {
       )
     } finally {
       instr.runOnMainSync { engine.release() }
-      surface.release()
-      surfaceTexture.release()
-      copyThread.quitSafely()
+      display.close()
+      displayThread.quitSafely()
     }
   }
 
