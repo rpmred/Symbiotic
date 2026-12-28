@@ -1,0 +1,4 @@
+There is a silver telescope in room 33. Phone speech XYBRID 145920 bytes
+Host speech VOICEBOX, dictation There is a silver telescope in Room 33. -> source:lh4rfpf5zuwao3x9dgau
+Host unavailable, search read by XYBRID 311040 bytes
+Host restored, same result read by VOICEBOX 291884 bytes

@@ -1,0 +1,1 @@
+24 frames, worst mean channel error 1.0477114076967593 / 255, 526 ms including comparison
