@@ -249,9 +249,33 @@ object GenerateImage : Operation<GenerateImageInput, Float, GenerateImageOutput>
   override fun inputProblem(input: GenerateImageInput) = if (input.prompt.isBlank()) "The prompt is empty" else null
 }
 
+@Serializable
+data class GenerateVideoInput(
+  /** One of the reviewed templates, such as `text-to-video`. */
+  val templateId: String,
+  val prompt: String,
+  val seed: Long,
+  val parameters: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class GenerateVideoOutput(val video: ArtifactRef, val templateDigest: Digest)
+
+object GenerateVideo : Operation<GenerateVideoInput, Float, GenerateVideoOutput> {
+  override val id = "video.generate/1"
+  override val slotClass = SlotClass.HEAVY_COMPUTE
+  override val inputSerializer = GenerateVideoInput.serializer()
+  override val deltaSerializer: KSerializer<Float> = kotlinx.serialization.serializer()
+  override val outputSerializer = GenerateVideoOutput.serializer()
+
+  override fun outputRefs(output: GenerateVideoOutput) = listOf(output.video)
+
+  override fun inputProblem(input: GenerateVideoInput) = if (input.prompt.isBlank()) "The prompt is empty" else null
+}
+
 object StandardOperations {
   val all: List<Operation<*, *, *>> =
-    listOf(GenerateText, EmbedText, Transcribe, Synthesize, DetectScenes, AnimatePortrait, GenerateImage)
+    listOf(GenerateText, EmbedText, Transcribe, Synthesize, DetectScenes, AnimatePortrait, GenerateImage, GenerateVideo)
 
   fun byId(id: String): Operation<*, *, *>? = all.firstOrNull { it.id == id }
 }

@@ -176,7 +176,7 @@ class ManagedBundleInstallerTest {
   @Test
   fun theCatalogOnlyOffersWhatTheDeviceCanRun() = runBlocking {
     fun installer(device: DeviceInfo) = ManagedBundleInstaller(dir, StarterCatalog.all, device, OkHttpClient())
-    assertEquals(StarterCatalog.qwen3LiteRt, installer(device).installableFor(GenerateText.id, null))
+    assertEquals(StarterCatalog.qwen25Gguf, installer(device).installableFor(GenerateText.id, null))
     val small = device.copy(totalRamBytes = 5_000_000_000)
     assertEquals(StarterCatalog.qwen25Gguf, installer(small).installableFor(GenerateText.id, null))
     assertNull(installer(device.copy(abis = listOf("armeabi-v7a"))).installableFor(GenerateText.id, null))

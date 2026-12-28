@@ -1,5 +1,6 @@
 package ai.symbiotic.core.host.install
 
+import ai.symbiotic.core.contracts.mesh.DetectScenes
 import ai.symbiotic.core.contracts.mesh.Digest
 import ai.symbiotic.core.contracts.mesh.EmbedText
 import ai.symbiotic.core.contracts.mesh.GenerateText
@@ -13,10 +14,14 @@ import ai.symbiotic.core.spi.SmokeCheck
 object StarterCatalog {
   const val LITERT_LM_PLUGIN = "litert-lm"
   const val LLAMA_CPP_PLUGIN = "llama.cpp"
+  const val SCENES_PLUGIN = "litert.scenes"
 
   private val smoke = SmokeCheck("What is the capital of France?", "(?i)paris")
 
-  /** Engine A. The smaller file of the pair, so a clean installation starts with it. */
+  /**
+   * Engine A. The 8-bit file, because the smaller 4-bit one named the wrong capital in this smoke
+   * check, and its own model card reports the same kind of mistake.
+   */
   val qwen3LiteRt = BundleManifest(
     id = "qwen3-0.6b-litertlm",
     version = "8d42ab5f",
@@ -26,24 +31,24 @@ object StarterCatalog {
     files = listOf(
       BundleFile(
         role = FileRole.WEIGHTS,
-        name = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
-        sha256 = Digest("bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0"),
-        byteSize = 343_490_560,
+        name = "Qwen3-0.6B.litertlm",
+        sha256 = Digest("c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"),
+        byteSize = 613_722_264,
         url = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/" +
-          "8d42ab5f1db14cad987fac57aeb17d070f9e180d/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+          "8d42ab5f1db14cad987fac57aeb17d070f9e180d/Qwen3-0.6B.litertlm",
       ),
     ),
     license = "Apache-2.0",
     sourceRevision = "litert-community/Qwen3-0.6B@8d42ab5f1db14cad987fac57aeb17d070f9e180d",
-    quantization = "dynamic int4 block-32 weights, float KV cache",
+    quantization = "dynamic int8 weights",
     maxContextTokens = 4_096,
-    // Peak RSS that the model card reports on a Pixel 8a.
-    estimatedFootprintBytes = 1_929L shl 20,
-    constraints = BundleConstraints(abis = listOf("arm64-v8a", "x86_64"), minTotalRamBytes = 6_000_000_000),
+    // Peak private memory that the model card reports for the CPU.
+    estimatedFootprintBytes = 2_697L shl 20,
+    constraints = BundleConstraints(abis = listOf("arm64-v8a", "x86_64"), minTotalRamBytes = 7_000_000_000),
     smokeCheck = smoke,
   )
 
-  /** Engine B, on a separate C++ runtime. */
+  /** Engine B, on a separate C++ runtime. The smaller file, so a clean installation starts with it. */
   val qwen25Gguf = BundleManifest(
     id = "qwen2.5-0.5b-instruct-gguf",
     version = "9217f5db",
@@ -69,5 +74,29 @@ object StarterCatalog {
     smokeCheck = smoke,
   )
 
-  val all = listOf(qwen3LiteRt, qwen25Gguf)
+  /** Describes pictures as vectors, for finding cuts in a clip. The plugin tests it whenever it loads. */
+  val sceneModel = BundleManifest(
+    id = "mobilenet-v3-small-embedder",
+    version = "1",
+    family = "mobilenet-v3",
+    operations = setOf(DetectScenes.id),
+    pluginIds = setOf(SCENES_PLUGIN),
+    files = listOf(
+      BundleFile(
+        role = FileRole.WEIGHTS,
+        name = "mobilenet_v3_small.tflite",
+        sha256 = Digest("bbbb4c51a55a53905af1daec995ca1aae355046f8839bb8c9f5ce9271394bc40"),
+        byteSize = 4_117_670,
+        url = "https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/1/mobilenet_v3_small.tflite",
+      ),
+    ),
+    license = "Apache-2.0",
+    sourceRevision = "mediapipe-models/image_embedder/mobilenet_v3_small/float32/1",
+    quantization = "none",
+    maxContextTokens = 0,
+    estimatedFootprintBytes = 30L shl 20,
+    constraints = BundleConstraints(abis = listOf("arm64-v8a", "x86_64")),
+  )
+
+  val all = listOf(qwen3LiteRt, qwen25Gguf, sceneModel)
 }

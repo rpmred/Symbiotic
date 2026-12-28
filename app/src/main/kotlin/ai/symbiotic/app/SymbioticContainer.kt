@@ -19,6 +19,7 @@ import ai.symbiotic.app.runtime.SystemSpeechPlugin
 import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.SymbioticServiceAdapter
 import ai.symbiotic.core.contracts.mesh.AnimatePortrait
+import ai.symbiotic.core.contracts.mesh.DetectScenes
 import ai.symbiotic.core.contracts.mesh.GenerateText
 import ai.symbiotic.core.contracts.mesh.RenderAvatar
 import ai.symbiotic.core.contracts.mesh.TransformFrames
@@ -56,6 +57,7 @@ import ai.symbiotic.feature.notebook.Notebook
 import ai.symbiotic.feature.notebook.NotebookStore
 import ai.symbiotic.runtime.litertlm.LiteRtLmPlugin
 import ai.symbiotic.runtime.llamacpp.LlamaCppPlugin
+import ai.symbiotic.runtime.scenes.SceneModelPlugin
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
@@ -129,6 +131,7 @@ class SymbioticContainer(
       xybrid,
       systemSpeech,
       scenes,
+      SceneModelPlugin(device.info),
       RemoteSpeechPlugin(voiceboxAdapter) { registry.configFor(ServiceKind.VOICEBOX) },
       ComfyTemplatePlugin(comfyUiAdapter, { registry.configFor(ServiceKind.COMFY_UI) }),
       RemoteDuplexPlugin(sophonAdapter) { registry.configFor(ServiceKind.SOPHON_REALTIME) },
@@ -180,9 +183,21 @@ class SymbioticContainer(
       if (installer.bundles().none { GenerateText.id in it.operations }) {
         installer.installableFor(GenerateText.id, pin = null)?.let { ProvisionWorker.enqueue(appContext, it.digest) }
       }
+      useSceneModel()
       workflows.resumeAll().forEach { result ->
         result.onFailure { Log.w(TAG, "A workflow could not resume: ${it.message}") }
       }
+    }
+  }
+
+  /** Prefers the small vision model to the comparison of brightness, which stays as the fallback. */
+  suspend fun useSceneModel() {
+    val model = StarterCatalog.sceneModel
+    if (profiles.defaultFor(DetectScenes.id) == model.digest) return
+    if (installer.bundles().any { it.digest == model.digest }) {
+      host.activate(DetectScenes.id, model.digest).onFailure { Log.w(TAG, "The scene model does not work here: ${it.message}") }
+    } else if (device.info.problemWith(model.constraints) == null) {
+      ProvisionWorker.enqueue(appContext, model.digest)
     }
   }
 

@@ -9,6 +9,8 @@ import ai.symbiotic.core.contracts.mesh.ChatRole
 import ai.symbiotic.core.contracts.mesh.ConversationConfig
 import ai.symbiotic.core.contracts.mesh.ConversationInput
 import ai.symbiotic.core.contracts.mesh.ConversationOutput
+import ai.symbiotic.core.contracts.mesh.DetectScenes
+import ai.symbiotic.core.contracts.mesh.DetectScenesInput
 import ai.symbiotic.core.contracts.mesh.Digest
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.GenerateText
@@ -16,6 +18,7 @@ import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
 import ai.symbiotic.core.contracts.mesh.JobHandle
 import ai.symbiotic.core.contracts.mesh.JobState
+import ai.symbiotic.core.contracts.mesh.LumaFrame
 import ai.symbiotic.core.contracts.mesh.ModelPin
 import ai.symbiotic.core.contracts.mesh.MonoResampler
 import ai.symbiotic.core.contracts.mesh.Outcome
@@ -24,10 +27,12 @@ import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.Receipt
 import ai.symbiotic.core.contracts.mesh.RequestOptions
 import ai.symbiotic.core.contracts.mesh.Sampling
+import ai.symbiotic.core.contracts.mesh.SceneInterval
 import ai.symbiotic.core.contracts.mesh.SessionAdmission
 import ai.symbiotic.core.contracts.mesh.SessionOptions
 import ai.symbiotic.core.contracts.mesh.Synthesize
 import ai.symbiotic.core.contracts.mesh.SynthesizeInput
+import ai.symbiotic.core.contracts.mesh.TimedFrame
 import ai.symbiotic.core.contracts.mesh.Transcribe
 import ai.symbiotic.core.contracts.mesh.TranscribeInput
 import ai.symbiotic.core.contracts.mesh.VoiceConversation
@@ -102,8 +107,9 @@ class DeviceGateTest {
   @Test
   fun gate2a_firstLaunchInstallsAModel() = gate(20) {
     InstrumentationRegistry.getArguments().getString("stoppedAt")?.toLong()?.let { before ->
-      val resumed = container.installer.status.first { all -> all.values.any { it.phase == InstallPhase.DOWNLOADING && it.doneBytes > 0 } }
-        .values.maxOf { it.doneBytes }
+      val large = { it: InstallStatus -> it.totalBytes > 100_000_000 }
+      val resumed = container.installer.status.first { all -> all.values.any { large(it) && it.phase == InstallPhase.DOWNLOADING && it.doneBytes > 0 } }
+        .values.filter(large).maxOf { it.doneBytes }
       note("stopped at $before bytes, resumed at $resumed")
       assertTrue("$resumed < $before", resumed >= before)
     }
@@ -303,6 +309,25 @@ class DeviceGateTest {
     project.rejectProposal(late.id)
   }
 
+  /** Two equally bright patterns, which a comparison of brightness cannot tell apart reliably. */
+  @Test
+  fun gate5c_theVisionModelFindsACut() = gate(5) {
+    install(StarterCatalog.sceneModel)
+    host.activate(DetectScenes.id, StarterCatalog.sceneModel.digest).getOrThrow()
+    val owner = "test:${UUID.randomUUID()}"
+    suspend fun frame(atMs: Long, pixel: (Int, Int) -> Boolean): TimedFrame {
+      val luma = ByteArray(96 * 96) { if (pixel(it % 96, it / 96)) -1 else 0 }
+      return TimedFrame(atMs, container.artifacts.put(LumaFrame.MIME_TYPE, PrivacyScope.DEVICE_ONLY, owner, LumaFrame(96, 96, luma).encode().inputStream()))
+    }
+    val frames = List(4) { i -> frame(i * 500L) { x, _ -> (x + i) / 12 % 2 == 0 } } +
+      List(4) { i -> frame(2_000 + i * 500L) { x, y -> (x - 48) * (x - 48) + (y - 48 - i) * (y - 48 - i) < 1_466 } }
+    val done = host.submit(DetectScenes, DetectScenesInput(frames, 4_000), RequestOptions("gate-test", owner)).orThrow().await().orThrow()
+    note("scenes from ${done.receipt.pluginId}: ${done.value.scenes}")
+    assertEquals(StarterCatalog.sceneModel.digest, done.receipt.bundleDigest)
+    assertEquals(listOf(SceneInterval(0, 2_000), SceneInterval(2_000, 4_000)), done.value.scenes)
+    container.artifacts.release(owner)
+  }
+
   @Test
   fun gate6a_notebookAnswersWithACitation() = gate(10) {
     install(modelB)
@@ -412,7 +437,8 @@ class DeviceGateTest {
     var speechBytes = 0
     val turn = async {
       session.output.first { packet ->
-        when (val output = packet.value) {
+        val output = packet.value
+        when (output) {
           is ConversationOutput.Heard -> heard.append(output.text)
           is ConversationOutput.Speech -> speechBytes += output.pcm16.size
           else -> Unit

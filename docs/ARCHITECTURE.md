@@ -14,6 +14,7 @@ The code now follows this design. It has not yet met that acceptance test: the g
 | Plugin interface, bundles, inventory | `core:spi` |
 | Host, journal, slot arbiter, residency, installer | `core:host` |
 | Voicebox, ComfyUI, Sophon, LocAvatar and StreamingSwap plugins, scene detection, voice conversation | `core:providers` |
+| Scene detection with a small vision model (LiteRT) | `runtime:scenes` |
 | LiteRT-LM (in the `:inference` process), llama.cpp, Xybrid | `runtime:litertlm`, `runtime:llamacpp` and `runtime:llamacpp-engine`, `adapter:xybrid` |
 | Resumable workflows and `ProposalBridge` | `core:workflow` |
 | Beats, proposals, undo and redo | `core:domain` |

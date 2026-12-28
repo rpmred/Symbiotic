@@ -11,6 +11,7 @@ import ai.symbiotic.core.contracts.mesh.CancelDisposition
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.FailureCode
 import ai.symbiotic.core.contracts.mesh.GenerateImage
+import ai.symbiotic.core.contracts.mesh.GenerateVideo
 import ai.symbiotic.core.contracts.mesh.Operation
 import ai.symbiotic.core.contracts.mesh.RenderAvatar
 import ai.symbiotic.core.contracts.mesh.SpeechSegment
@@ -42,7 +43,7 @@ object ServicePlugins {
   /** What each endpoint is for. AIRI and Open Notebook are consumers, so they provide nothing here. */
   val operations: Map<ServiceKind, Set<String>> = mapOf(
     ServiceKind.VOICEBOX to setOf(Transcribe.id, Synthesize.id),
-    ServiceKind.COMFY_UI to setOf(GenerateImage.id),
+    ServiceKind.COMFY_UI to setOf(GenerateImage.id, GenerateVideo.id),
     ServiceKind.SOPHON_REALTIME to setOf(VoiceConversation.id),
     ServiceKind.LOCAVATAR to setOf(AnimatePortrait.id, RenderAvatar.id),
     ServiceKind.STREAMING_SWAP to setOf(TransformFrames.id),

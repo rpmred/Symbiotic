@@ -6,6 +6,8 @@ import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.ServiceNodeConfig
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
 
@@ -460,10 +464,11 @@ private fun OpenNotebookPanel(uiState: MeshUiState, viewModel: MeshViewModel) {
 private fun ComfyUiPanel(uiState: MeshUiState, viewModel: MeshViewModel) {
   var prompt by rememberSaveable { mutableStateOf("") }
   var checkpoint by rememberSaveable { mutableStateOf("") }
+  var video by rememberSaveable { mutableStateOf(false) }
 
   ElevatedCard(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text("Generate an image", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      Text("Generate an image or a video", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
       OutlinedTextField(
         value = prompt,
@@ -472,26 +477,50 @@ private fun ComfyUiPanel(uiState: MeshUiState, viewModel: MeshViewModel) {
         minLines = 2,
         modifier = Modifier.fillMaxWidth(),
       )
-      OutlinedTextField(
-        value = checkpoint,
-        onValueChange = { checkpoint = it },
-        label = { Text("Checkpoint file (optional)") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !video, onClick = { video = false }, label = { Text("Image") })
+        FilterChip(selected = video, onClick = { video = true }, label = { Text("Video") })
+      }
+      if (video) {
+        Text("Makes a two-second clip. The server needs the Wan 2.1 1.3B model files.", style = MaterialTheme.typography.bodySmall)
+      } else {
+        OutlinedTextField(
+          value = checkpoint,
+          onValueChange = { checkpoint = it },
+          label = { Text("Checkpoint file (optional)") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Button(
-          onClick = { viewModel.generateImage(prompt, checkpoint) },
+          onClick = { if (video) viewModel.generateVideo(prompt) else viewModel.generateImage(prompt, checkpoint) },
           enabled = prompt.isNotBlank() && uiState.busyMessage == null,
           modifier = Modifier.weight(1f),
         ) {
           Text("Generate")
         }
-        OutlinedButton(onClick = { viewModel.cancelImage() }, modifier = Modifier.weight(1f)) {
+        OutlinedButton(onClick = { viewModel.cancelGeneration() }, modifier = Modifier.weight(1f)) {
           Text("Cancel")
         }
       }
 
+      uiState.comfyVideo?.let { clip ->
+        AndroidView(
+          factory = { context -> VideoView(context).apply { setMediaController(MediaController(context).also { it.setAnchorView(this) }) } },
+          update = { view ->
+            if (view.tag != clip) {
+              view.tag = clip
+              view.setVideoPath(clip.path)
+              view.start()
+            }
+          },
+          onRelease = { it.stopPlayback() },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(240.dp),
+        )
+      }
       uiState.comfyImage?.let { image ->
         AsyncImage(
           model = image,

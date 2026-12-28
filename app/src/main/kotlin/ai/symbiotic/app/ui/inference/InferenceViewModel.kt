@@ -27,6 +27,7 @@ import ai.symbiotic.core.host.install.BundleInspector
 import ai.symbiotic.core.host.install.InstallPhase
 import ai.symbiotic.core.host.install.ModelFile
 import ai.symbiotic.core.host.install.StarterCatalog
+import ai.symbiotic.core.spi.BundleManifest
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.feature.companion.CompanionSession
 import ai.symbiotic.feature.companion.Turn
@@ -56,6 +57,7 @@ data class ModelRow(
   val installed: Boolean,
   val installing: Boolean,
   val isDefault: Boolean,
+  val writesText: Boolean,
 )
 
 data class InferenceUiState(
@@ -114,7 +116,6 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
   private suspend fun refreshModels() {
     val installed = container.installer.bundles().map { it.digest }.toSet()
     val status = container.installer.status.value
-    val default = container.profiles.defaultFor(GenerateText.id)
     val rows = StarterCatalog.all.map { manifest ->
       val digest = manifest.digest
       val install = status[digest]
@@ -132,7 +133,8 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
         progress = install?.takeIf { active && it.totalBytes > 0 }?.let { it.doneBytes.toFloat() / it.totalBytes },
         installed = digest in installed,
         installing = active,
-        isDefault = digest == default,
+        isDefault = digest == container.profiles.defaultFor(manifest.mainOperation),
+        writesText = GenerateText.id in manifest.operations,
       )
     }
     _state.update { it.copy(models = rows) }
@@ -152,7 +154,7 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
   }
 
   fun makeDefault(digest: Digest) = run("Testing the model") {
-    container.host.activate(GenerateText.id, digest).getOrThrow()
+    container.host.activate(StarterCatalog.all.first { it.digest == digest }.mainOperation, digest).getOrThrow()
     refreshModels()
     done("This model is now the default")
   }
@@ -392,6 +394,9 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
     allowMac(false)
     refreshAll()
   }
+
+  /** Text generation, or the only thing that a model without it does. */
+  private val BundleManifest.mainOperation get() = GenerateText.id.takeIf { it in operations } ?: operations.first()
 
   private fun done(message: String) = _state.update { it.copy(message = message) }
 

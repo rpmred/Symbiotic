@@ -41,6 +41,18 @@ class ComfyUiAdapterTest {
           status = HttpStatusCode.OK,
           headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
         )
+        "/history/p-video" -> respond(
+          content = """{"p-video":{"status":{"status_str":"success","completed":true,"messages":[]},
+            "outputs":{"11":{"images":[{"filename":"clip_00001_.mp4","subfolder":"video","type":"output"}],"animated":[true]}}}}""",
+          status = HttpStatusCode.OK,
+          headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        )
+        "/history/p-failed" -> respond(
+          content = """{"p-failed":{"status":{"status_str":"error","completed":false,"messages":[["execution_start",{}],
+            ["execution_error",{"node_type":"KSampler","exception_message":"Out of memory\n"}]]},"outputs":{}}}""",
+          status = HttpStatusCode.OK,
+          headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        )
         else -> respond("", HttpStatusCode.NotFound)
       }
     }
@@ -59,5 +71,9 @@ class ComfyUiAdapterTest {
     assertEquals(1, outputs.size)
     assertEquals("portrait_00001.png", outputs[0].filename)
     assertTrue(outputs[0].viewUrl.contains("/view?filename=portrait_00001.png"))
+
+    assertEquals("clip_00001_.mp4", adapter.fetchHistoryOutputs(cfg, "p-video").single().filename)
+    val failure = runCatching { adapter.fetchHistoryOutputs(cfg, "p-failed") }.exceptionOrNull()
+    assertEquals("ComfyUI could not run the workflow: Out of memory", failure?.message)
   }
 }

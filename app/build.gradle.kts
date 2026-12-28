@@ -89,6 +89,7 @@ dependencies {
   implementation(project(":feature:notebook"))
   implementation(project(":runtime:litertlm"))
   implementation(project(":runtime:llamacpp"))
+  implementation(project(":runtime:scenes"))
 
   // Compose BOM (2026.12.00)
   val composeBom = platform(libs.androidx.compose.bom)

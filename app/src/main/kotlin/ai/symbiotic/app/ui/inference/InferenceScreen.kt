@@ -136,11 +136,13 @@ private fun ModelsCard(state: InferenceUiState, viewModel: InferenceViewModel) =
           OutlinedButton(onClick = { viewModel.makeDefault(model.digest) }, enabled = state.busy == null && !model.isDefault) {
             Text("Make default")
           }
-          FilterChip(
-            selected = state.pin == model.digest,
-            onClick = { viewModel.pin(if (state.pin == model.digest) null else model.digest) },
-            label = { Text("Pin") },
-          )
+          if (model.writesText) {
+            FilterChip(
+              selected = state.pin == model.digest,
+              onClick = { viewModel.pin(if (state.pin == model.digest) null else model.digest) },
+              label = { Text("Pin") },
+            )
+          }
           TextButton(onClick = { viewModel.remove(model.digest) }, enabled = state.busy == null) { Text("Remove") }
         } else {
           OutlinedButton(onClick = { viewModel.install(model.digest) }, enabled = !model.installing) { Text("Install") }

@@ -20,6 +20,8 @@ import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.FailureCode
 import ai.symbiotic.core.contracts.mesh.GenerateImage
 import ai.symbiotic.core.contracts.mesh.GenerateImageInput
+import ai.symbiotic.core.contracts.mesh.GenerateVideo
+import ai.symbiotic.core.contracts.mesh.GenerateVideoInput
 import ai.symbiotic.core.contracts.mesh.LumaFrame
 import ai.symbiotic.core.contracts.mesh.Outcome
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
@@ -70,6 +72,8 @@ class ProvidersTest {
     val submitted = mutableListOf<String>()
     val interrupts = AtomicInteger()
     var ready = true
+    var problem: String? = null
+    var result = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10, 0)
 
     override suspend fun probe(config: ServiceNodeConfig) = ServiceHealth(kind, ServiceReachability.ONLINE)
 
@@ -80,11 +84,12 @@ class ProvidersTest {
       return MediaJobSubmission("p")
     }
 
-    override suspend fun fetchHistoryOutputs(config: ServiceNodeConfig, promptId: String) =
-      if (ready) listOf(MediaOutputRef("a.png", viewUrl = "")) else emptyList()
+    override suspend fun fetchHistoryOutputs(config: ServiceNodeConfig, promptId: String): List<MediaOutputRef> {
+      problem?.let { error(it) }
+      return if (ready) listOf(MediaOutputRef("a", viewUrl = "")) else emptyList()
+    }
 
-    override suspend fun fetchAssetBytes(config: ServiceNodeConfig, ref: MediaOutputRef) =
-      byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10, 0)
+    override suspend fun fetchAssetBytes(config: ServiceNodeConfig, ref: MediaOutputRef) = result
 
     override suspend fun uploadImage(config: ServiceNodeConfig, bytes: ByteArray, filename: String) = error("not used")
 
@@ -147,6 +152,39 @@ class ProvidersTest {
       slow.cancel()
       assertTrue(slow.await() is Outcome.Cancelled)
       assertEquals(1, comfy.interrupts.get())
+    }
+  }
+
+  @Test
+  fun comfyMakesVideosFromTheirOwnTemplate() {
+    val comfy = FakeComfy()
+    val plugin = ComfyTemplatePlugin(comfy, { ServiceNodeConfig(ServiceKind.COMFY_UI, "http://host:1") }, pollMs = 5)
+    withHost(listOf(plugin), listOf(inventory(ServiceKind.COMFY_UI))) { host, _ ->
+      suspend fun run(key: String, input: GenerateVideoInput) = host.submit(
+        GenerateVideo, input, options(key).copy(allowedLocations = peerOk, inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED),
+      ).orThrow().await()
+      val wrongKind = run("1", GenerateVideoInput("text-to-image", "waves", 1)) as Outcome.Failed
+      assertTrue(wrongKind.message.contains("Known: text-to-video"))
+      val badLength = run("2", GenerateVideoInput("text-to-video", "waves", 1, mapOf("frames" to "32"))) as Outcome.Failed
+      assertTrue(badLength.message.contains("steps of 4"))
+      assertTrue("Nothing was sent for a bad request", comfy.submitted.isEmpty())
+
+      val stillImage = run("3", GenerateVideoInput("text-to-video", "waves", 1)) as Outcome.Failed
+      assertTrue(stillImage.message.contains("does not fit"))
+
+      comfy.result = byteArrayOf(0, 0, 0, 24) + "ftypisom".toByteArray() + ByteArray(8)
+      val done = run("4", GenerateVideoInput("text-to-video", "waves", 42, mapOf("frames" to "49"))).orThrow()
+      assertEquals("video/mp4", done.value.video.mimeType)
+      assertEquals(ComfyTemplate.textToVideo.digest, done.value.templateDigest)
+      val graph = Json.parseToJsonElement(comfy.submitted.last()).jsonObject
+      fun inputs(node: String) = graph.getValue(node).jsonObject.getValue("inputs").jsonObject
+      assertEquals("49", inputs("6")["length"].toString())
+      assertEquals("waves", inputs("4")["text"]!!.jsonPrimitive.content)
+      assertEquals("42", inputs("7")["seed"].toString())
+
+      comfy.problem = "ComfyUI could not run the workflow: Out of memory"
+      val failed = run("5", GenerateVideoInput("text-to-video", "waves", 1)) as Outcome.Failed
+      assertTrue(failed.message, failed.message.contains("Out of memory"))
     }
   }
 

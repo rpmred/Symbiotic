@@ -54,7 +54,7 @@ data class BundleManifest(
   val estimatedFootprintBytes: Long,
   val constraints: BundleConstraints = BundleConstraints(),
   val smokeCheck: SmokeCheck? = null,
-  /** Engine settings such as a prompt suffix, read by the plugin. */
+  /** Engine settings, read by the plugin. */
   val runtime: Map<String, String> = emptyMap(),
 ) {
   init {

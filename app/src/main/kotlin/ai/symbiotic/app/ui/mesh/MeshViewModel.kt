@@ -19,7 +19,8 @@ import ai.symbiotic.core.contracts.VoiceDescriptor
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.GenerateImage
 import ai.symbiotic.core.contracts.mesh.GenerateImageInput
-import ai.symbiotic.core.contracts.mesh.GenerateImageOutput
+import ai.symbiotic.core.contracts.mesh.GenerateVideo
+import ai.symbiotic.core.contracts.mesh.GenerateVideoInput
 import ai.symbiotic.core.contracts.mesh.JobHandle
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.RequestOptions
@@ -63,6 +64,7 @@ data class MeshUiState(
   // ComfyUI workspace state
   val comfyQueue: MediaQueueStatus? = null,
   val comfyImage: File? = null,
+  val comfyVideo: File? = null,
   // Duplex (AIRI / Sophon) live session state
   val duplexConnectedKind: ServiceKind? = null,
   val duplexLog: List<String> = emptyList(),
@@ -336,7 +338,7 @@ class MeshViewModel(
     }
   }
 
-  private var imageJob: JobHandle<Float, GenerateImageOutput>? = null
+  private var comfyJob: JobHandle<Float, *>? = null
 
   /** Runs a reviewed template. The host owns the job, so it can be cancelled and leaves a receipt. */
   fun generateImage(prompt: String, checkpoint: String) = runTracked("Generating an image in ComfyUI...") {
@@ -348,26 +350,48 @@ class MeshViewModel(
         seed = System.nanoTime() and Long.MAX_VALUE,
         parameters = if (checkpoint.isBlank()) emptyMap() else mapOf("checkpoint" to checkpoint.trim()),
       ),
-      RequestOptions(
-        callerId = "comfy-panel",
-        idempotencyKey = UUID.randomUUID().toString(),
-        // Pressing the button for a named endpoint is the permission to send this prompt there.
-        allowedLocations = listOf(ExecutionLocation.CONFIGURED_SERVICE),
-        inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
-      ),
+      comfyOptions(),
     ).orThrow()
-    imageJob = job
+    comfyJob = job
     try {
       val done = job.await().orThrow()
       val file = container.artifacts.file(done.value.image)
-      _uiState.update { it.copy(comfyImage = file, lastActionStatus = "ComfyUI finished in ${done.receipt.totalMs} ms") }
+      _uiState.update { it.copy(comfyImage = file, comfyVideo = null, lastActionStatus = "ComfyUI finished in ${done.receipt.totalMs} ms") }
     } finally {
-      imageJob = null
+      comfyJob = null
     }
   }
 
-  fun cancelImage() {
-    val job = imageJob ?: return
+  fun generateVideo(prompt: String) = runTracked("Generating a video in ComfyUI. This can take several minutes...") {
+    val job = container.host.submit(
+      GenerateVideo,
+      GenerateVideoInput(
+        templateId = ComfyTemplate.textToVideo.id,
+        prompt = prompt,
+        seed = System.nanoTime() and Long.MAX_VALUE,
+      ),
+      comfyOptions(),
+    ).orThrow()
+    comfyJob = job
+    try {
+      val done = job.await().orThrow()
+      val file = container.artifacts.file(done.value.video)
+      _uiState.update { it.copy(comfyVideo = file, comfyImage = null, lastActionStatus = "ComfyUI finished in ${done.receipt.totalMs} ms") }
+    } finally {
+      comfyJob = null
+    }
+  }
+
+  private fun comfyOptions() = RequestOptions(
+    callerId = "comfy-panel",
+    idempotencyKey = UUID.randomUUID().toString(),
+    // Pressing the button for a named endpoint is the permission to send this prompt there.
+    allowedLocations = listOf(ExecutionLocation.CONFIGURED_SERVICE),
+    inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
+  )
+
+  fun cancelGeneration() {
+    val job = comfyJob ?: return
     viewModelScope.launch { job.cancel() }
   }
 

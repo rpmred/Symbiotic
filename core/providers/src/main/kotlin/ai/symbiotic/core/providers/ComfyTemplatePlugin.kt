@@ -8,6 +8,9 @@ import ai.symbiotic.core.contracts.mesh.FailureCode
 import ai.symbiotic.core.contracts.mesh.GenerateImage
 import ai.symbiotic.core.contracts.mesh.GenerateImageInput
 import ai.symbiotic.core.contracts.mesh.GenerateImageOutput
+import ai.symbiotic.core.contracts.mesh.GenerateVideo
+import ai.symbiotic.core.contracts.mesh.GenerateVideoInput
+import ai.symbiotic.core.contracts.mesh.GenerateVideoOutput
 import ai.symbiotic.core.contracts.mesh.Operation
 import ai.symbiotic.core.spi.ArtifactAccess
 import ai.symbiotic.core.spi.CancelSignal
@@ -29,7 +32,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** A reviewed ComfyUI graph with named holes. Symbiotic never accepts an arbitrary graph as an operation. */
-class ComfyTemplate(val id: String, private val graph: String, val parameters: Map<String, Parameter>) {
+class ComfyTemplate(
+  val id: String,
+  /** What the graph makes: [GenerateImage] or [GenerateVideo]. */
+  val operationId: String,
+  private val graph: String,
+  val parameters: Map<String, Parameter>,
+) {
   sealed interface Parameter {
     val default: JsonPrimitive
 
@@ -40,14 +49,14 @@ class ComfyTemplate(val id: String, private val graph: String, val parameters: M
 
   val digest: Digest = Digest.ofParts(id, graph)
 
-  /** Returns why [input] does not fit this template, or null. */
-  fun problemWith(input: GenerateImageInput): String? {
-    input.parameters.keys.firstOrNull { it !in parameters }?.let { return "Template $id has no parameter '$it'" }
-    for ((name, value) in input.parameters) {
+  /** Returns why [given] does not fit this template, or null. */
+  fun problemWith(given: Map<String, String>): String? {
+    given.keys.firstOrNull { it !in parameters }?.let { return "Template $id has no parameter '$it'" }
+    for ((name, value) in given) {
       val rule = parameters.getValue(name)
       if (rule is Parameter.Number) {
         val number = value.toLongOrNull() ?: return "$name must be a whole number"
-        if (number !in rule.range || number % rule.step != 0L) {
+        if (number !in rule.range || (number - rule.range.first) % rule.step != 0L) {
           return "$name must be from ${rule.range.first} to ${rule.range.last} in steps of ${rule.step}"
         }
       } else if (value.isBlank()) {
@@ -57,11 +66,11 @@ class ComfyTemplate(val id: String, private val graph: String, val parameters: M
     return null
   }
 
-  fun fill(input: GenerateImageInput): String {
+  fun fill(prompt: String, seed: Long, given: Map<String, String>): String {
     val values = parameters.mapValues { (name, rule) ->
-      val given = input.parameters[name] ?: return@mapValues rule.default
-      if (rule is Parameter.Number) JsonPrimitive(given.toLong()) else JsonPrimitive(given)
-    } + mapOf("prompt" to JsonPrimitive(input.prompt), "seed" to JsonPrimitive(input.seed))
+      val value = given[name] ?: return@mapValues rule.default
+      if (rule is Parameter.Number) JsonPrimitive(value.toLong()) else JsonPrimitive(value)
+    } + mapOf("prompt" to JsonPrimitive(prompt), "seed" to JsonPrimitive(seed))
     return substitute(Json.parseToJsonElement(graph), values).toString()
   }
 
@@ -80,6 +89,7 @@ class ComfyTemplate(val id: String, private val graph: String, val parameters: M
     /** The stock text-to-image graph, using only nodes that ship with ComfyUI. */
     val textToImage = ComfyTemplate(
       id = "text-to-image",
+      operationId = GenerateImage.id,
       graph = """{
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "${'$'}checkpoint"}},
         "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "${'$'}prompt", "clip": ["1", 1]}},
@@ -98,19 +108,54 @@ class ComfyTemplate(val id: String, private val graph: String, val parameters: M
         "steps" to Parameter.Number(1L..60L, 1, JsonPrimitive(20)),
       ),
     )
+
+    private fun videoSize(default: Int) = Parameter.Number(256L..1280L, 16, JsonPrimitive(default))
+
+    /** The stock Wan 2.1 text-to-video graph at 16 frames a second, using only nodes that ship with ComfyUI. */
+    val textToVideo = ComfyTemplate(
+      id = "text-to-video",
+      operationId = GenerateVideo.id,
+      graph = """{
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "${'$'}model", "weight_dtype": "default"}},
+        "2": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8.0}},
+        "3": {"class_type": "CLIPLoader", "inputs": {"clip_name": "${'$'}text_encoder", "type": "wan", "device": "default"}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "${'$'}prompt", "clip": ["3", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["3", 0]}},
+        "6": {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": "${'$'}width", "height": "${'$'}height",
+          "length": "${'$'}frames", "batch_size": 1}},
+        "7": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "positive": ["4", 0], "negative": ["5", 0],
+          "latent_image": ["6", 0], "seed": "${'$'}seed", "steps": "${'$'}steps", "cfg": 6.0,
+          "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}},
+        "8": {"class_type": "VAELoader", "inputs": {"vae_name": "${'$'}vae"}},
+        "9": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["8", 0]}},
+        "10": {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": 16.0}},
+        "11": {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": "symbiotic",
+          "format": "mp4", "codec": "h264"}}
+      }""",
+      parameters = mapOf(
+        "model" to Parameter.Name(JsonPrimitive("wan2.1_t2v_1.3B_fp16.safetensors")),
+        "text_encoder" to Parameter.Name(JsonPrimitive("umt5_xxl_fp8_e4m3fn_scaled.safetensors")),
+        "vae" to Parameter.Name(JsonPrimitive("wan_2.1_vae.safetensors")),
+        "width" to videoSize(832),
+        "height" to videoSize(480),
+        // The model packs four frames into one step of its latent, after the first frame.
+        "frames" to Parameter.Number(1L..81L, 4, JsonPrimitive(33)),
+        "steps" to Parameter.Number(1L..60L, 1, JsonPrimitive(30)),
+      ),
+    )
   }
 }
 
 class ComfyTemplatePlugin(
   private val adapter: MediaGraphCapability,
   private val config: () -> ServiceNodeConfig,
-  templates: List<ComfyTemplate> = listOf(ComfyTemplate.textToImage),
+  templates: List<ComfyTemplate> = listOf(ComfyTemplate.textToImage, ComfyTemplate.textToVideo),
   private val pollMs: Long = 1_000,
 ) : RuntimePlugin {
   private val templates = templates.associateBy { it.id }
 
   override val pluginId = adapter.kind.id
-  override val supportedOperations = setOf(GenerateImage.id)
+  override val supportedOperations = setOf(GenerateImage.id, GenerateVideo.id)
   override val location = ExecutionLocation.CONFIGURED_SERVICE
 
   override suspend fun probe(bundle: VerifiedBundle, level: ProbeLevel) = adapter.verdict(config())
@@ -124,22 +169,43 @@ class ComfyTemplatePlugin(
         artifacts: ArtifactAccess,
         emitDelta: suspend (D) -> Unit,
         cancelSignal: CancelSignal,
-      ): PluginResult<O> = cancellable(cancelSignal) { generate(input as GenerateImageInput, artifacts) } as PluginResult<O>
+      ): PluginResult<O> = cancellable(cancelSignal) {
+        when (input) {
+          is GenerateImageInput ->
+            generate(operation.id, input.templateId, input.prompt, input.seed, input.parameters, ::imageType) { mime, bytes, digest ->
+              GenerateImageOutput(artifacts.write(mime, bytes), digest)
+            }
+          is GenerateVideoInput ->
+            generate(operation.id, input.templateId, input.prompt, input.seed, input.parameters, ::videoType) { mime, bytes, digest ->
+              GenerateVideoOutput(artifacts.write(mime, bytes), digest)
+            }
+          else -> invalid("ComfyUI does not provide ${operation.id}")
+        }
+      } as PluginResult<O>
     }
 
-  private suspend fun generate(input: GenerateImageInput, artifacts: ArtifactAccess): PluginResult<GenerateImageOutput> {
-    val template = templates[input.templateId]
-      ?: return invalid("Unknown template '${input.templateId}'. Known: ${templates.keys.joinToString()}")
-    template.problemWith(input)?.let { return invalid(it) }
+  private suspend fun <T : Any> generate(
+    operationId: String,
+    templateId: String,
+    prompt: String,
+    seed: Long,
+    parameters: Map<String, String>,
+    typeOf: (ByteArray) -> String?,
+    output: suspend (mime: String, bytes: ByteArray, template: Digest) -> T,
+  ): PluginResult<T> {
+    val known = templates.values.filter { it.operationId == operationId }
+    val template = known.firstOrNull { it.id == templateId }
+      ?: return invalid("Unknown template '$templateId'. Known: ${known.joinToString { it.id }}")
+    template.problemWith(parameters)?.let { return invalid(it) }
     val node = config()
-    val job = adapter.submitWorkflow(node, template.fill(input), UUID.randomUUID().toString())
+    val job = adapter.submitWorkflow(node, template.fill(prompt, seed, parameters), UUID.randomUUID().toString())
     try {
       while (true) {
-        val output = adapter.fetchHistoryOutputs(node, job.promptId).firstOrNull()
-        if (output != null) {
-          val bytes = adapter.fetchAssetBytes(node, output)
-          val mime = imageType(bytes) ?: return invalid("ComfyUI returned something that is not an image")
-          return PluginResult.Completed(GenerateImageOutput(artifacts.write(mime, bytes), template.digest))
+        val file = adapter.fetchHistoryOutputs(node, job.promptId).firstOrNull()
+        if (file != null) {
+          val bytes = adapter.fetchAssetBytes(node, file)
+          val mime = typeOf(bytes) ?: return invalid("ComfyUI returned a file that does not fit template ${template.id}")
+          return PluginResult.Completed(output(mime, bytes, template.digest))
         }
         delay(pollMs)
       }
@@ -150,6 +216,12 @@ class ComfyTemplatePlugin(
   }
 
   private fun invalid(reason: String) = PluginResult.Failed(FailureCode.EXECUTION_FAILED, reason, transient = false)
+
+  private fun videoType(bytes: ByteArray): String? = when {
+    bytes.size > 12 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" -> "video/mp4"
+    bytes.size > 4 && bytes.take(4) == listOf(0x1A, 0x45, 0xDF, 0xA3).map { it.toByte() } -> "video/webm"
+    else -> null
+  }
 
   private fun imageType(bytes: ByteArray): String? = when {
     bytes.size > 8 && bytes[0] == 0x89.toByte() && String(bytes, 1, 3, Charsets.US_ASCII) == "PNG" -> "image/png"
