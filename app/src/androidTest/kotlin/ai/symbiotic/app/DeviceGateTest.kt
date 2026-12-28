@@ -186,10 +186,11 @@ class DeviceGateTest {
     shell("cmd connectivity airplane-mode enable")
     try {
       withTimeout(30.seconds) { while (container.device.downloadProblem() != "Waiting for a network") delay(200) }
+      // The answers are in the questions, because this checks the engines and not what a small model knows.
       val questions = listOf(
-        Triple(modelA, "What is the capital of France?", "paris"),
-        Triple(modelB, "What is the capital of Italy?", "rome"),
-        Triple(modelA, "What is the capital of Japan?", "tokyo"),
+        Triple(modelA, "My umbrella is purple. What colour is my umbrella?", "purple"),
+        Triple(modelB, "The meeting is on Thursday. On which day is the meeting?", "thursday"),
+        Triple(modelA, "My cat is called Biscuit. What is my cat called?", "biscuit"),
       )
       for ((model, question, answer) in questions) {
         val (text, receipt) = ask(model, question)
@@ -289,9 +290,17 @@ class DeviceGateTest {
     val beat = project.project.value.beats[1]
     val script = "Our bakery opens at seven in the morning, and the bread is warm."
     write(beat.id, script)
-    val note = speak("Please make the script shorter.")
-
-    val proposal = container.workflows.rewriteFromVoice(UUID.randomUUID().toString(), note, beat.id)
+    // A small model sometimes returns the script as it was, and the workflow then says so.
+    val (note, proposal) = listOf(
+      "Change the opening time to nine.",
+      "Write a new script about a flower shop.",
+      "Say only that the bakery is closed today.",
+    ).firstNotNullOf { instruction ->
+      val spoken = speak(instruction)
+      runCatching { container.workflows.rewriteFromVoice(UUID.randomUUID().toString(), spoken, beat.id) }
+        .onFailure { if ("no change" !in it.message.orEmpty()) throw it else note("no change for: $instruction") }
+        .getOrNull()?.let { spoken to it }
+    }
     assertEquals("Nothing changes before the review", script, scriptOf(beat.id))
     note("rewrite: ${proposal.commands}")
     assertTrue(project.acceptProposal(proposal.id) is DispatchResult.Applied)
@@ -303,6 +312,7 @@ class DeviceGateTest {
     assertEquals(rewritten, scriptOf(beat.id))
     assertTrue(project.acceptProposal(proposal.id) is DispatchResult.AlreadyApplied)
 
+    write(beat.id, script)
     val late = container.workflows.rewriteFromVoice(UUID.randomUUID().toString(), note, beat.id)
     write(beat.id, "I wrote this while the model was working.")
     assertTrue(project.acceptProposal(late.id) is DispatchResult.Conflict)

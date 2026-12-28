@@ -199,4 +199,13 @@ class BeatWorkflowsTest {
     flows.resumeAll().single().getOrThrow()
     assertEquals("Speech was not repeated", 1, engine.transcriptions.get())
   }
+
+  @Test
+  fun anUnchangedScriptIsReportedAndNotProposed() = runBlocking {
+    val flows = workflows(host(Engine { """{"summary": "Shorter", "script": "old script "}""" }))
+    val error = runCatching { flows.rewriteFromVoice("w1", artifact("audio/wav"), "b1") }.exceptionOrNull()
+    assertTrue(error?.message.orEmpty(), error?.message.orEmpty().contains("no change"))
+    assertTrue(project.proposals.value.isEmpty())
+    assertTrue("There is nothing to retry", flows.unfinishedIds().isEmpty())
+  }
 }

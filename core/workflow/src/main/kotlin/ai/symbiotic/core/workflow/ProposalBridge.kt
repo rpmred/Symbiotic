@@ -52,11 +52,13 @@ object ProposalBridge {
     }""",
   ).jsonObject
 
+  /** The proposal has no commands when the model returned the beat as it was. */
   fun propose(base: BeatBase, output: JsonElement, receipt: Receipt): EditProposal {
     val edit = Json.decodeFromJsonElement(BeatEdit.serializer(), output)
     val jobId = receipt.jobId.value
     val commands = buildList {
-      add(ProjectCommand.SetScript(base.beatId, edit.script.trim()))
+      val script = edit.script.trim()
+      if (script != base.script.trim()) add(ProjectCommand.SetScript(base.beatId, script))
       val headline = edit.headline
       if (headline != null && base.durationMs > 0) {
         val overlay = OverlaySpec(

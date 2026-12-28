@@ -47,7 +47,7 @@ The script covers the main path of every gate. These parts of the plan need some
 
 ## Decide on the scheduler
 
-The plan says to ship the simplest scheduler that satisfies the measured load. The application currently uses priorities, with aging so that background work still finishes. That choice has not been measured on a phone. After `-b` has run on both, compare the interactive waiting times in `notes.txt`, and change `schedulerMode` in `InferenceHost` to `FIFO` if priorities do not help.
+The plan says to ship the simplest scheduler that satisfies the measured load. The application currently uses priorities, with aging so that background work still finishes. That choice has not been measured on a phone. On the emulator, every interactive job missed its 30-second deadline with `FIFO`, and none did with priorities. After `-b` has run on both, compare the interactive waiting times in `notes.txt`, and change `schedulerMode` in `InferenceHost` to `FIFO` if priorities do not help.
 
 ## Evidence that is not a device pass
 

@@ -143,6 +143,11 @@ class BeatWorkflows(
     // The prompt quotes the media, so it is as private as the media.
     val done = stage(stageName, GenerateText, input, inlineScope = scope, onDelta = onToken)
     val proposal = ProposalBridge.propose(base, done.value.structured!!, done.receipt)
+    if (proposal.commands.isEmpty()) {
+      // The stored answer would only say the same again.
+      abandon(workflowId)
+      error("The model suggested no change. Try a more exact instruction.")
+    }
     return project().submitProposal(proposal).getOrThrow()
   }
 
