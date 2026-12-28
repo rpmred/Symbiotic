@@ -113,6 +113,9 @@ fi
 
 device logcat -d -v time >"$out/logcat.txt"
 grep "SymbioticGate" "$out/logcat.txt" | grep -v "install DOWNLOADING" | tee "$out/notes.txt" || true
+# A crash or a kill ends a suite without a result, so its reason goes to the output as well.
+grep -E " (E/AndroidRuntime|F/DEBUG|F/libc) *\\(|(lowmemorykiller|lmkd).*$package|Killing [0-9]+:$package" "$out/logcat.txt" |
+  head -150 | tee "$out/crashes.txt" || true
 device exec-out run-as $package cat files/evidence/receipts.jsonl >"$out/receipts.jsonl" || true
 device shell svc power stayon false
 
