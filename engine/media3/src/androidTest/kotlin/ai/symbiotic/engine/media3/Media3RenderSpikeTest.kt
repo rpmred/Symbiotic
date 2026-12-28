@@ -218,8 +218,19 @@ class Media3RenderSpikeTest {
       val previewBeat1GapColor = copyCenterPixel(surface, copyThread)
 
       // Test A: Continuous playback across Beat 1 -> Beat 2 boundary (no seekTo)
-      Thread.sleep(1_050L) // Now ~1,400 ms into the 2,000 ms composition!
-      val previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+      // A slow device starts late, so follow the player's own clock and allow its frame to arrive after it.
+      fun positionMs(): Long {
+        val position = AtomicReference(0L)
+        instr.runOnMainSync { position.set(engine.player?.currentPosition ?: 0L) }
+        return position.get()
+      }
+      val beat2Deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+      while (positionMs() < 1_300L && System.nanoTime() < beat2Deadline) Thread.sleep(20L)
+      var previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+      while (Color.red(previewBeat2ContinuousColor) > 200 && positionMs() in 1_300L..1_800L) {
+        Thread.sleep(20L)
+        previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+      }
 
       // Test B: Live seek during active multi-video playback via Media3PreviewEngine.seekTo()
       val seekReady = CountDownLatch(1)
