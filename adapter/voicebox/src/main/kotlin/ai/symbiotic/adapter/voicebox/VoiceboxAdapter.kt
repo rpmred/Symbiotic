@@ -171,6 +171,7 @@ class VoiceboxAdapter(
       error("Voicebox synthesis failed (HTTP ${response.status.value}): $errText")
     }
     val bytes = response.bodyAsBytes()
+    require(bytes.isNotEmpty()) { "Voicebox returned empty audio" }
     val mime = response.contentType()?.toString() ?: when (request.responseFormat) {
       "mp3" -> "audio/mpeg"
       "pcm" -> "audio/pcm"
@@ -226,6 +227,7 @@ class VoiceboxAdapter(
     }
     val obj = SymbioticJson.instance.parseToJsonElement(textBody).jsonObject
     val transcriptText = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    require(transcriptText.isNotBlank()) { "No speech detected" }
     val detectedLang = obj["language"]?.jsonPrimitive?.contentOrNull
     val segments = obj["segments"]?.jsonArray?.mapNotNull { el ->
       val seg = el as? JsonObject ?: return@mapNotNull null

@@ -223,7 +223,9 @@ class ProjectStore(
     }
 
     /** Rebuilds the exact [Project] state deterministically by replaying [log] from [initial]. */
-    fun replay(initial: Project, log: List<CommandLogEntry>): Project {
+    fun replay(initial: Project, log: List<CommandLogEntry>): Project = restore(initial, log).project.value
+
+    fun restore(initial: Project, log: List<CommandLogEntry>): ProjectStore {
       var state = ProjectSnapshot(initial)
       for (entry in log) {
         state = when (entry.kind) {
@@ -236,7 +238,7 @@ class ProjectStore(
           )
         }
       }
-      return state.project
+      return ProjectStore(state.copy(log = log.toList()))
     }
 
     fun applyBatchPure(start: Project, commands: List<ProjectCommand>): Result<Project> = runCatching {

@@ -66,4 +66,14 @@ class FrontierAdaptersTest {
     val health = adapter.probe(ServiceNodeConfig(ServiceKind.STREAMING_SWAP, ""))
     assertEquals(ServiceReachability.RESEARCH_PENDING, health.reachability)
   }
+
+  @Test fun avatarRequiresAnExplicitReadyState() = runTest {
+    for ((body, ready) in listOf("{}" to false, """{"phase":"loading"}""" to false, """{"phase":"ready"}""" to true)) {
+      val client = SymbioticTransport.createHttpClient(MockEngine { respond(body, HttpStatusCode.OK) })
+      try {
+        val status = LocAvatarAdapter(client).status(ServiceNodeConfig(ServiceKind.LOCAVATAR, "http://localhost"))
+        assertEquals(ready, status.ready)
+      } finally { client.close() }
+    }
+  }
 }

@@ -28,6 +28,9 @@ android {
   }
 
   buildTypes {
+    debug {
+      if (providers.gradleProperty("symbioticProof").orNull == "true") applicationIdSuffix = ".proof"
+    }
     release {
       isMinifyEnabled = true
       isShrinkResources = true
@@ -64,6 +67,7 @@ android {
   }
 
   packaging {
+    jniLibs.useLegacyPackaging = true
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -72,6 +76,26 @@ android {
 
 kotlin {
   jvmToolchain(21)
+}
+
+// Xybrid ships ORT 1.23.2 inside its AAR. The Java bindings in Cutchemist require
+// ORT 1.26.0. Keep exactly one provider for the native ABI, independent of dependency order.
+if (providers.gradleProperty("symbioticCutchemist").orNull == "true") {
+  val xybridBundle by configurations.creating { isTransitive = false }
+  dependencies { xybridBundle(libs.xybrid.kotlin) }
+  val xybridContents = zipTree(xybridBundle.singleFile)
+  val xybridWithSharedOrt by tasks.registering(Zip::class) {
+    from(xybridContents)
+    exclude("jni/*/libonnxruntime.so")
+    archiveFileName.set("xybrid-shared-ort.aar")
+    destinationDirectory.set(layout.buildDirectory.dir("shared-runtime"))
+  }
+
+  dependencies {
+    implementation(files(xybridWithSharedOrt))
+    implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+    implementation("ai.cut.chemist:graph:88f0b1b")
+  }
 }
 
 dependencies {
@@ -127,6 +151,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 
   // Media rendering (ComfyUI generated images / portraits)
+  implementation(libs.webrtc)
   implementation(libs.coil.compose)
   implementation(libs.coil.network.okhttp)
 

@@ -23,6 +23,25 @@ class ProjectStoreAndCompilerTest {
   }
 
   @Test
+  fun lateGenerationCannotOverwriteAnEditAfterUndoOrRestart() = runTest {
+    val initial = fourBeatProject()
+    val store = ProjectStore(initial)
+    store.dispatch(listOf(ProjectCommand.SetScript("b1", "harbour")), 0)
+    val delayed = store.project.value.revision
+    store.undo()
+    assertEquals(store.project.value, ProjectStore.replay(initial, store.commandLog))
+    store.dispatch(listOf(ProjectCommand.SetScript("b1", "orchard")), 2)
+    val restored = ProjectStore.restore(initial, store.commandLog)
+    assertFalse(restored.canRedo)
+    assertTrue(restored.dispatch(listOf(ProjectCommand.SetScript("b1", "late")), delayed) is DispatchResult.Rejected)
+    assertEquals("orchard", restored.project.value.beats.first().script)
+    restored.undo()
+    restored.redo()
+    assertEquals(5L, restored.project.value.revision)
+    assertEquals(restored.project.value, ProjectStore.replay(initial, restored.commandLog))
+  }
+
+  @Test
   fun oneWriterEnforcesRevisionsUndoRedoAndReplay() = runTest {
     val initial = fourBeatProject()
     val store = ProjectStore(initial)

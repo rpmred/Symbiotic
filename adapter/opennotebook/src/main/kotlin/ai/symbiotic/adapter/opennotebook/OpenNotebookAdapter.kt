@@ -19,6 +19,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
@@ -187,7 +188,7 @@ class OpenNotebookAdapter(
   ): SourceSummary {
     val base = EndpointUrls.normalizeBaseUrl(config.baseUrl)
     require(base.isNotEmpty()) { "Open Notebook base URL is not configured" }
-    val resp = httpClient.post(EndpointUrls.joinPath(base, "/api/sources")) {
+    val resp = httpClient.post(EndpointUrls.joinPath(base, "/api/sources/json")) {
       contentType(ContentType.Application.Json)
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
       setBody(
@@ -205,7 +206,7 @@ class OpenNotebookAdapter(
     }
     val obj = SymbioticJson.instance.parseToJsonElement(text).jsonObject
     return SourceSummary(
-      id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "",
+      id = obj["id"]?.jsonPrimitive?.contentOrNull ?: error("Missing source ID"),
       title = obj["title"]?.jsonPrimitive?.contentOrNull ?: request.title,
       status = obj["status"]?.jsonPrimitive?.contentOrNull,
     )
@@ -255,7 +256,16 @@ class OpenNotebookAdapter(
       val score = obj["relevance"]?.jsonPrimitive?.doubleOrNull
         ?: obj["similarity"]?.jsonPrimitive?.doubleOrNull
         ?: obj["score"]?.jsonPrimitive?.doubleOrNull
-      KnowledgeSearchHit(id = id, title = title, snippet = snippet, score = score)
+      val summary = if (snippet.isBlank() && id.startsWith("source:") && id.matches(Regex("source:[A-Za-z0-9_-]+"))) {
+        val detail = httpClient.get(EndpointUrls.joinPath(base, "/api/sources/${id.encodeURLParameter()}")) {
+          EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
+        }
+        if (detail.status.isSuccess()) {
+          SymbioticJson.instance.parseToJsonElement(detail.bodyAsText()).jsonObject["full_text"]
+            ?.jsonPrimitive?.contentOrNull.orEmpty().take(500)
+        } else ""
+      } else snippet
+      KnowledgeSearchHit(id = id, title = title, snippet = summary, score = score)
     }
   }
 }

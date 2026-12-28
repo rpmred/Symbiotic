@@ -46,7 +46,7 @@ class OpenNotebookAdapterTest {
           status = HttpStatusCode.OK,
           headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
         )
-        "/api/sources" -> respond(
+        "/api/sources/json" -> respond(
           content = """{"id":"source:99","title":"Morning Memo","status":"queued"}""",
           status = HttpStatusCode.OK,
           headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),

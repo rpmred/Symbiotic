@@ -28,7 +28,12 @@ kotlin {
 dependencies {
   api(project(":core:contracts"))
   api(project(":core:spi"))
-  api(libs.xybrid.kotlin)
+  if (providers.gradleProperty("symbioticCutchemist").orNull == "true") {
+    compileOnly(libs.xybrid.kotlin)
+    testImplementation(libs.xybrid.kotlin)
+  } else {
+    api(libs.xybrid.kotlin)
+  }
   constraints {
     // The version that Xybrid asks for cannot load on x86_64 devices with 16 KB pages.
     api(libs.jna)
