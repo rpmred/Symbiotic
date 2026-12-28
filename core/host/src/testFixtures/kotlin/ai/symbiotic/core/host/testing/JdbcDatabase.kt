@@ -7,27 +7,33 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
 
-/** SQLite over JDBC, in memory unless a file is given. */
+/**
+ * SQLite over JDBC, in memory unless a file is given. All threads share one connection, so each call
+ * holds a lock, as Android's database does for a transaction.
+ */
 class JdbcDatabase(file: File? = null) : SqlDatabase, AutoCloseable {
   private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:${file?.path ?: ":memory:"}")
 
-  override fun execute(sql: String, vararg args: Any?) {
+  override fun execute(sql: String, vararg args: Any?) = synchronized(connection) {
     connection.prepareStatement(sql).use { st ->
       args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
       st.execute()
     }
+    Unit
   }
 
   override fun <T> query(sql: String, vararg args: Any?, map: (SqlRow) -> T): List<T> =
-    connection.prepareStatement(sql).use { st ->
-      args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
-      st.executeQuery().use { rs -> buildList { while (rs.next()) add(map(Row(rs))) } }
+    synchronized(connection) {
+      connection.prepareStatement(sql).use { st ->
+        args.forEachIndexed { i, v -> st.setObject(i + 1, v) }
+        st.executeQuery().use { rs -> buildList { while (rs.next()) add(map(Row(rs))) } }
+      }
     }
 
-  override fun <T> transaction(block: () -> T): T {
+  override fun <T> transaction(block: () -> T): T = synchronized(connection) {
     connection.autoCommit = false
     try {
-      return block().also { connection.commit() }
+      block().also { connection.commit() }
     } catch (e: Throwable) {
       connection.rollback()
       throw e
