@@ -28,18 +28,24 @@ The script removes the installed application and its data first, because gate 2 
 | `-s SERIAL` | Picks one of several connected devices |
 | `-m CODE` | Runs gate 7 with the pairing code that `symbiotic-mac-peer --pair` prints |
 | `-b` | Also compares the schedulers under a mixed load |
-| `-c` | Adds a benchmark round with both models in memory. Use it only where they fit |
+| `-c` | Also measures both models in memory together and, if they fit, benchmarks that |
+| `-u` | Also runs the interface and render tests. Build `:engine:media3:assembleDebugAndroidTest` first |
 
-The evidence goes to `build/gates/`: the device and build, the result of each gate, one receipt per job, timings and the system log. Prompts and media stay out of the receipts.
+The script stops the application in the middle of its first download, and later kills it while it writes a proposal, to check that both continue.
+
+The evidence goes to `build/gates/`: the device and build, the result of each test, one record for every job and live session however it ended, timings and the system log. The records hold no prompts or media. The notes quote the answers to the test's own prompts.
 
 ## What still needs a person
 
-The script covers the main path of gates 2 to 7. These parts of the plan need someone at the phone, or a service to talk to:
+The script covers the main path of every gate. These parts of the plan need someone at the phone, or a service to talk to:
 
-- Gate 2: force-stop the application during a download and open it again.
-- Gate 5: compare preview and export frames with `:engine:media3:connectedDebugAndroidTest`.
+- Gate 5: check preview against export by eye for real footage. `-u` compares generated frames only.
 - Gate 6: talk over a spoken reply, check behaviour while the phone is hot, and test the Voicebox, ComfyUI and Sophon endpoints that are running.
 - Gate 7: unplug the Mac's network while a job runs there.
+
+## Decide on the scheduler
+
+The plan says to ship the simplest scheduler that satisfies the measured load. The application currently uses priorities, with aging so that background work still finishes. That choice has not been measured on a phone. After `-b` has run on both, compare the interactive waiting times in `notes.txt`, and change `schedulerMode` in `InferenceHost` to `FIFO` if priorities do not help.
 
 ## Evidence that is not a device pass
 

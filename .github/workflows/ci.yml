@@ -42,7 +42,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --continue
+      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :engine:media3:assembleDebugAndroidTest --continue
       - run: ./gradlew :app:testDebugUnitTest :app:lintDebug --continue
       - run: python3 scripts/audit_native_libs.py app/build/outputs/apk/debug/app-debug.apk --report native-libraries.json
       - uses: actions/upload-artifact@v4
@@ -52,6 +52,7 @@ jobs:
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/androidTest/debug/*.apk
+            engine/media3/build/outputs/apk/androidTest/debug/*.apk
             app/build/reports/lint-results-debug.html
             native-libraries.json
 
@@ -60,7 +61,7 @@ jobs:
     name: Real models on an emulator
     needs: android
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -80,7 +81,7 @@ jobs:
           ram-size: 8192M
           disk-size: 12G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: scripts/run_device_gates.sh -o gates
+          script: scripts/run_device_gates.sh -u -o gates
       - uses: actions/upload-artifact@v4
         if: always()
         with:

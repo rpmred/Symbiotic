@@ -89,7 +89,9 @@ class DeviceProfiles(private val file: File?, private val fingerprint: String) {
 
   /** Records that both models were loaded and ran together on this device within its memory. */
   @Synchronized
-  fun allowCoResidency(pair: CoResidentPair) = save(stored.copy(pairs = stored.pairs + pair))
+  fun allowCoResidency(pair: CoResidentPair) = save(
+    stored.copy(pairs = stored.pairs.filterNot { setOf(it.a, it.b) == setOf(pair.a, pair.b) } + pair),
+  )
 
   @Synchronized
   fun defaultFor(operationId: String): Digest? = stored.defaults[operationId]

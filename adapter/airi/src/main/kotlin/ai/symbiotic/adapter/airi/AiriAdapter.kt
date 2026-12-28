@@ -21,6 +21,7 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -94,28 +95,24 @@ class AiriAdapter(
   ) : DuplexSession {
     override val events: Flow<DuplexEvent> = flow {
       emit(DuplexEvent.Connected(endpointUrl))
-      try {
-        for (frame in ws.incoming) {
-          if (frame is Frame.Text) {
-            val raw = frame.readText()
-            val obj = runCatching { SymbioticJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull()
-            val type = obj?.get("type")?.jsonPrimitive?.contentOrNull ?: "raw"
-            if (type.startsWith("output:gen-ai:chat")) {
-              val text = obj?.get("data")?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                ?: obj?.get("data")?.jsonObject?.get("delta")?.jsonPrimitive?.contentOrNull
-              if (!text.isNullOrEmpty()) {
-                emit(DuplexEvent.TextChunk(text = text, source = "airi"))
-                continue
-              }
+      for (frame in ws.incoming) {
+        if (frame is Frame.Text) {
+          val raw = frame.readText()
+          val obj = runCatching { SymbioticJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull()
+          val type = obj?.get("type")?.jsonPrimitive?.contentOrNull ?: "raw"
+          if (type.startsWith("output:gen-ai:chat")) {
+            val text = obj?.get("data")?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+              ?: obj?.get("data")?.jsonObject?.get("delta")?.jsonPrimitive?.contentOrNull
+            if (!text.isNullOrEmpty()) {
+              emit(DuplexEvent.TextChunk(text = text, source = "airi"))
+              continue
             }
-            emit(DuplexEvent.ProtocolFrame(eventType = type, payloadJson = raw))
           }
+          emit(DuplexEvent.ProtocolFrame(eventType = type, payloadJson = raw))
         }
-        emit(DuplexEvent.Disconnected(null))
-      } catch (t: Throwable) {
-        emit(DuplexEvent.Disconnected(t.message))
       }
-    }
+      emit(DuplexEvent.Disconnected(null))
+    }.catch { emit(DuplexEvent.Disconnected(it.message)) }
 
     override suspend fun sendText(text: String) {
       val envelope = buildJsonObject {

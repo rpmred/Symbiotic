@@ -44,6 +44,8 @@ import ai.symbiotic.core.spi.VerifiedBundle
 import ai.symbiotic.core.spi.write
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -297,12 +299,14 @@ class RemoteDuplexPlugin(
     val root = coroutineContext[Job]!!
     // The server labels nothing with our epoch. After an interrupt, output counts as stale until
     // the server confirms that the cancelled response ended.
-    var serverEpoch = currentEpoch()
+    val serverEpoch = AtomicLong(currentEpoch())
+    val responding = AtomicBoolean(false)
     try {
       signal.onCancel { root.cancel(CancellationException("The session closed")) }.use {
         val events = launch {
           val reply = StringBuilder()
           session.events.collect { event ->
+            if (event is DuplexEvent.TextChunk || event is DuplexEvent.AudioChunk) responding.set(true)
             val output = when (event) {
               is DuplexEvent.TextChunk -> ConversationOutput.Token(event.text).also { reply.append(event.text) }
               is DuplexEvent.AudioChunk -> ConversationOutput.Speech(event.sampleRateHz, event.pcmBytes)
@@ -310,8 +314,9 @@ class RemoteDuplexPlugin(
                 "response.done", "response.cancelled" -> {
                   val done = ConversationOutput.TurnDone(reply.toString())
                   reply.clear()
-                  emit(Packet(serverEpoch, 0, done))
-                  serverEpoch = currentEpoch()
+                  emit(Packet(serverEpoch.get(), 0, done))
+                  serverEpoch.set(currentEpoch())
+                  responding.set(false)
                   null
                 }
                 "error" -> ConversationOutput.TurnFailed(event.payloadJson.take(200))
@@ -320,7 +325,7 @@ class RemoteDuplexPlugin(
               is DuplexEvent.Disconnected -> error("The endpoint disconnected: ${event.reason ?: "closed"}")
               is DuplexEvent.Connected -> null
             }
-            if (output != null) emit(Packet(serverEpoch, 0, output))
+            if (output != null) emit(Packet(serverEpoch.get(), 0, output))
           }
         }
         val interrupts = launch {
@@ -329,15 +334,21 @@ class RemoteDuplexPlugin(
             val now = currentEpoch()
             if (now != seen) {
               seen = now
+              // A quiet server confirms nothing, so the new epoch starts at once.
+              if (!responding.get()) serverEpoch.set(now)
               session.interrupt()
             }
             delay(10)
           }
         }
         input.collect { packet ->
+          if (!responding.get()) serverEpoch.set(packet.epoch)
           when (val message = packet.value) {
             is ConversationInput.Audio -> session.sendAudioPcm(message.pcm16)
-            is ConversationInput.Text -> session.sendText(message.text)
+            is ConversationInput.Text -> {
+              responding.set(true)
+              session.sendText(message.text)
+            }
             // The server detects the end of speech itself.
             ConversationInput.EndOfSpeech -> Unit
           }

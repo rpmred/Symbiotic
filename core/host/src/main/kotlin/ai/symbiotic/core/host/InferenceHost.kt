@@ -45,6 +45,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,11 +90,15 @@ class InferenceHost(
   private val scope = CoroutineScope(SupervisorJob() + dispatcher)
   private val operationsById = operations.associateBy { it.id }
   private val coResident = { a: ModelKey, b: ModelKey -> coResidencyEnabled && profiles.coResident(a, b) }
-  private val residency = ResidencyManager(clock, coResident)
+
+  /** Two models that [measurePair] is trying together. Only that trial may load them at once. */
+  @Volatile
+  private var trial: Set<ModelKey> = emptySet()
+  private val residency = ResidencyManager(clock) { a, b -> coResident(a, b) || trial == setOf(a, b) }
   private val arbiter = SlotArbiter(clock, { schedulerMode }, coResident, residency::isWarm)
   private val allPlugins = plugins + pipelines(this)
   private val resolver = ProviderResolver(allPlugins, inventories, profiles, residency::isWarm, clock)
-  private val sessions = LiveSessionRunner(scope, artifacts, resolver, arbiter, residency, profiles, config, clock)
+  private val sessions = LiveSessionRunner(scope, artifacts, resolver, arbiter, residency, profiles, config, clock, evidence)
 
   private val admission = Mutex()
   private val running = ConcurrentHashMap<JobId, ActiveJob<*, *, *>>()
@@ -210,6 +216,51 @@ class InferenceHost(
       permit.release()
     }
     profiles.setDefault(operationId, digest)
+  }
+
+  /**
+   * Loads two installed models together, runs both at the same time and records the memory they took.
+   * Afterwards they may stay loaded side by side. A wrong answer, a failed load or a memory warning
+   * during the trial leaves the pair forbidden.
+   */
+  suspend fun measurePair(operationId: String, first: Digest, second: Digest): Result<CoResidentPair> = runCatching {
+    require(first != second) { "A pair needs two models" }
+    val providers = listOf(first, second).map { digest ->
+      val route = resolver.resolve(
+        RouteQuery(
+          operationId, session = false, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.ON_DEVICE),
+          ai.symbiotic.core.contracts.mesh.ModelPin(digest), deadlineMs = null,
+        ),
+      )
+      route.providers.firstOrNull() ?: error(route.rejected.joinToString("; ").ifEmpty { "Not installed" })
+    }
+    val checks = providers.map { checkNotNull(it.bundle.manifest?.smokeCheck) { "${it.bundle.displayName} has no smoke check" } }
+    val keys = providers.map { it.key }
+    // The heavy slot keeps every other model out during the trial.
+    val permit = arbiter.acquire(slotRequest(providers[0], operationsById.getValue(operationId), "symbiotic.pair", null))
+    val leases = mutableListOf<ResidencyManager.Lease>()
+    var passed = false
+    try {
+      residency.evictIdle()
+      check(coResidencyEnabled) { "The device is short of memory or too warm" }
+      trial = keys.toSet()
+      providers.forEach { leases += loadChecked(it, LoadConfig()) }
+      coroutineScope {
+        leases.zip(checks).map { (lease, check) -> async { SmokeRunner.problemWith(lease.model, check) } }
+          .awaitAll().firstOrNull { it != null }?.let { error(it) }
+      }
+      val used = checkNotNull(memoryBytes()) { "Memory cannot be measured on this device" }
+      check(coResidencyEnabled) { "The device ran short of memory or became too warm" }
+      passed = true
+      CoResidentPair(keys[0], keys[1], used).also { profiles.allowCoResidency(it) }
+    } finally {
+      withContext(NonCancellable) {
+        leases.forEach { it.release() }
+        if (!passed) keys.forEach { residency.retire(it) }
+        trial = emptySet()
+        permit.release()
+      }
+    }
   }
 
   /** Stops routing to a bundle, waits for its running work, then unloads and deletes it. */
@@ -394,6 +445,9 @@ class InferenceHost(
     private val startedAtMs = clock.nowMs()
     private var attempt = record.attempt
 
+    @Volatile
+    private var cancelledAtMs: Long? = null
+
     override fun milestones(afterSeq: Long) = replayMilestones(id, afterSeq)
 
     override fun deltas(): Flow<D> = deltas.read()
@@ -401,7 +455,7 @@ class InferenceHost(
     override suspend fun await(): Outcome<O> = outcome.await()
 
     override suspend fun cancel() {
-      cancelRequested.complete(Unit)
+      if (cancelRequested.complete(Unit)) cancelledAtMs = clock.nowMs()
     }
 
     suspend fun awaitCompletion() {
@@ -593,7 +647,6 @@ class InferenceHost(
       access.discard()
       profiles.recordUsable(provider.key, done.backend)
       profiles.recordRun(provider.key, operation.id, receipt.totalMs - coldLoad, receipt.firstDeltaMs, memoryBytes())
-      evidence.record(receipt)
       return Outcome.Success(output, receipt)
     }
 
@@ -624,6 +677,17 @@ class InferenceHost(
         publish(milestone)
       }
       artifacts.release(inputOwner(id))
+      val now = clock.nowMs()
+      evidence.record(
+        Evidence.JobEnded(
+          id, operation.id, state, attempt,
+          totalMs = now - startedAtMs,
+          failure = (result as? Outcome.Failed)?.code,
+          disposition = (result as? Outcome.Cancelled)?.disposition,
+          cancelLatencyMs = cancelledAtMs?.takeIf { result is Outcome.Cancelled }?.let { now - it },
+          receipt = (result as? Outcome.Success)?.receipt,
+        ),
+      )
       deltas.close()
       outcome.complete(result)
     }

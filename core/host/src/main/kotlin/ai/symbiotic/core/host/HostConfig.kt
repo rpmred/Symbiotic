@@ -1,9 +1,16 @@
 package ai.symbiotic.core.host
 
+import ai.symbiotic.core.contracts.mesh.CancelDisposition
 import ai.symbiotic.core.contracts.mesh.Digest
+import ai.symbiotic.core.contracts.mesh.FailureCode
+import ai.symbiotic.core.contracts.mesh.JobId
+import ai.symbiotic.core.contracts.mesh.JobState
 import ai.symbiotic.core.contracts.mesh.ModelPin
 import ai.symbiotic.core.contracts.mesh.Receipt
+import ai.symbiotic.core.contracts.mesh.SessionReceipt
 import ai.symbiotic.core.spi.BundleManifest
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
 fun interface MeshClock {
   fun nowMs(): Long
@@ -42,7 +49,31 @@ interface BundleProvisioner {
   suspend fun remove(digest: Digest)
 }
 
-/** Receives one entry per finished job or session, with no prompts, credentials or media. */
+/** How a job or session ended. Holds no prompts, credentials, media or free-text errors. */
+@Serializable
+sealed interface Evidence {
+  @Serializable
+  @SerialName("job")
+  data class JobEnded(
+    val jobId: JobId,
+    val operationId: String,
+    val state: JobState,
+    val attempt: Int,
+    val totalMs: Long,
+    val failure: FailureCode? = null,
+    val disposition: CancelDisposition? = null,
+    /** From the request to cancel until the engine had stopped. */
+    val cancelLatencyMs: Long? = null,
+    /** Present when the job completed. */
+    val receipt: Receipt? = null,
+  ) : Evidence
+
+  @Serializable
+  @SerialName("session")
+  data class SessionEnded(val receipt: SessionReceipt) : Evidence
+}
+
+/** Receives one entry per finished job or session. */
 fun interface EvidenceSink {
-  fun record(receipt: Receipt)
+  fun record(evidence: Evidence)
 }

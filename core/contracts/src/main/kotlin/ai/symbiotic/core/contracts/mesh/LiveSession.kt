@@ -48,6 +48,7 @@ data class SessionOptions(
 /** A media packet with its turn [epoch]. An interrupt starts a new epoch and retires the old one. */
 data class Packet<out T : Any>(val epoch: Long, val timestampUs: Long, val value: T)
 
+@Serializable
 data class SessionTelemetry(
   val epoch: Long = 0,
   val received: Long = 0,
@@ -60,6 +61,7 @@ data class SessionTelemetry(
   val lastStopLatencyMs: Long? = null,
 )
 
+@Serializable
 data class SessionReceipt(
   val sessionId: String,
   val specId: String,

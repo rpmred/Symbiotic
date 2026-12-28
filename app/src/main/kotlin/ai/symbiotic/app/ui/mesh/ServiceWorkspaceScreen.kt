@@ -1,5 +1,6 @@
 package ai.symbiotic.app.ui.mesh
 
+import ai.symbiotic.app.ui.TalkButton
 import ai.symbiotic.core.contracts.ExecutionLocality
 import ai.symbiotic.core.contracts.ServiceKind
 import ai.symbiotic.core.contracts.ServiceNodeConfig
@@ -538,6 +539,11 @@ private fun DuplexPanel(kind: ServiceKind, uiState: MeshUiState, viewModel: Mesh
             Text("Connect WebSocket")
           }
         }
+      }
+      if (isConnected && kind == ServiceKind.SOPHON_REALTIME) {
+        TalkButton(
+          uiState.isTalking, "Talk", "Stop talking", viewModel::startTalking, viewModel::stopTalking, Modifier.fillMaxWidth(),
+        )
       }
 
       OutlinedTextField(

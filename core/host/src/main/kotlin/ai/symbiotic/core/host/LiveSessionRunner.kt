@@ -50,6 +50,7 @@ internal class LiveSessionRunner(
   private val profiles: DeviceProfiles,
   private val config: HostConfig,
   private val clock: MeshClock,
+  private val evidence: EvidenceSink,
 ) {
   private val open = ConcurrentHashMap<String, Session<*, *, *>>()
   private val reserved = java.util.concurrent.atomic.AtomicInteger()
@@ -237,12 +238,13 @@ internal class LiveSessionRunner(
         open.remove(id)
         reserved.decrementAndGet()
         if (!reason.startsWith("failed")) profiles.recordUsable(provider.key, model.actualBackend)
-        receipt.complete(
-          SessionReceipt(
-            id, spec.id, provider.plugin.pluginId, provider.bundle.digest, model.actualBackend,
-            provider.plugin.location, clock.nowMs() - startedAt, telemetry, reason,
-          ),
+        val done = SessionReceipt(
+          id, spec.id, provider.plugin.pluginId, provider.bundle.digest, model.actualBackend,
+          provider.plugin.location, clock.nowMs() - startedAt, telemetry, reason,
         )
+        // An error message can quote what was said, so the evidence keeps only that it failed.
+        evidence.record(Evidence.SessionEnded(done.copy(endReason = reason.substringBefore(':'))))
+        receipt.complete(done)
       }
     }
 

@@ -1,6 +1,8 @@
 package ai.symbiotic.app.ui.inference
 
 import ai.symbiotic.app.SymbioticContainer
+import ai.symbiotic.app.runtime.ConversationController
+import ai.symbiotic.app.runtime.ConversationState
 import ai.symbiotic.app.runtime.ProvisionWorker
 import ai.symbiotic.core.contracts.mesh.ChatMessage
 import ai.symbiotic.core.contracts.mesh.ChatRole
@@ -15,9 +17,12 @@ import ai.symbiotic.core.contracts.mesh.JobPriority
 import ai.symbiotic.core.contracts.mesh.ModelPin
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.mesh.WavAudio
 import ai.symbiotic.core.contracts.mesh.orThrow
+import ai.symbiotic.core.contracts.mesh.readBytes
 import ai.symbiotic.core.domain.DispatchResult
 import ai.symbiotic.core.domain.EditProposal
+import ai.symbiotic.core.domain.Project
 import ai.symbiotic.core.host.install.BundleInspector
 import ai.symbiotic.core.host.install.InstallPhase
 import ai.symbiotic.core.host.install.ModelFile
@@ -70,7 +75,11 @@ data class InferenceUiState(
   val turns: List<Turn> = emptyList(),
   val typing: String = "",
   val macName: String? = null,
+  val project: Project? = null,
+  val beatId: String? = null,
+  val recordingNote: Boolean = false,
   val proposals: List<EditProposal> = emptyList(),
+  val conversation: ConversationState = ConversationState(),
 )
 
 /** Exercises every on-device path by hand: install, switch, generate, cancel and inspect. */
@@ -79,10 +88,15 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
   val state: StateFlow<InferenceUiState> = _state.asStateFlow()
 
   private var action: Job? = null
+  private val conversation = ConversationController(container.host, container.audioBridge, viewModelScope)
 
   init {
     viewModelScope.launch { container.installer.status.collect { refreshModels() } }
     viewModelScope.launch { container.project.proposals.collect { all -> _state.update { it.copy(proposals = all) } } }
+    viewModelScope.launch {
+      container.project.project.collect { p -> _state.update { it.copy(project = p, beatId = it.beatId ?: p.beats.first().id) } }
+    }
+    viewModelScope.launch { conversation.state.collect { live -> _state.update { it.copy(conversation = live) } } }
     run("Loading") { refreshAll() }
   }
 
@@ -127,6 +141,14 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
   fun install(digest: Digest) {
     ProvisionWorker.enqueue(container.appContext, digest)
     _state.update { it.copy(message = "The download starts on Wi-Fi and continues in the background") }
+  }
+
+  /** Installs a reviewed model from a file on this phone, with the same digest check as a download. */
+  fun import(digest: Digest, uri: Uri) = run("Checking the file") {
+    val manifest = StarterCatalog.all.first { it.digest == digest }
+    container.installer.importLocal(manifest) { container.appContext.contentResolver.openInputStream(uri) }
+    refreshModels()
+    done("Installed from the file")
   }
 
   fun makeDefault(digest: Digest) = run("Testing the model") {
@@ -223,7 +245,16 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
   fun addDocument(title: String, text: String) = run("Adding the document") {
     io { container.notebookStore.add(title.ifBlank { "Untitled" }, text) }
     refreshAll()
-    done("Added")
+    // Search works on words alone until the embeddings are there, so a missing model is no failure.
+    val indexed = try {
+      container.notebook.embedNewPassages()
+      true
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: IllegalStateException) {
+      false
+    }
+    done(if (indexed) "Added" else "Added. Search uses words only until a model that can compare meaning is installed")
   }
 
   fun ask(question: String) = run("Reading the documents") {
@@ -260,6 +291,68 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
     }
   }
 
+  fun speak(turn: Turn) = run("Speaking") {
+    val audio = container.companion.speak(turn)
+    container.audioBridge.playAudio(container.artifacts.readBytes(audio), audio.mimeType)
+  }
+
+  fun openConversation() = run("Starting the voice conversation") { conversation.open(ExecutionLocation.ON_DEVICE) }
+
+  fun closeConversation() = live { close() }
+
+  fun listen() = live { listen() }
+
+  fun finishSpeaking() = live { finishSpeaking() }
+
+  fun interrupt() = live { interrupt() }
+
+  /** Outside [run], because talking over a reply must not wait for anything. */
+  private fun live(block: suspend ConversationController.() -> Unit) {
+    viewModelScope.launch {
+      try {
+        conversation.block()
+      } catch (e: IllegalStateException) {
+        if (e is CancellationException) throw e
+        _state.update { it.copy(error = e.message) }
+      }
+    }
+  }
+
+  fun selectBeat(id: String) = _state.update { it.copy(beatId = id) }
+
+  fun undo() = run("Undoing") { done(if (container.project.undo() == null) "Nothing to undo" else "Undone") }
+
+  fun redo() = run("Redoing") { done(if (container.project.redo() == null) "Nothing to redo" else "Redone") }
+
+  fun startNote() {
+    try {
+      container.audioBridge.startRecording(viewModelScope)
+      _state.update { it.copy(recordingNote = true, error = null) }
+    } catch (e: IllegalStateException) {
+      _state.update { it.copy(error = e.message) }
+    }
+  }
+
+  /** The spoken instruction becomes a proposed rewrite of the selected part. */
+  fun finishNote() {
+    val wav = container.audioBridge.stopRecordingAndBuildWav()
+    _state.update { it.copy(recordingNote = false) }
+    run("Listening to your note") {
+      check(wav.isNotEmpty()) { "Nothing was recorded" }
+      val id = UUID.randomUUID().toString()
+      val ref = container.artifacts.put(WavAudio.MIME_TYPE, PrivacyScope.DEVICE_ONLY, "note:$id", wav.inputStream())
+      try {
+        _state.update { it.copy(output = "") }
+        container.workflows.rewriteFromVoice(id, ref, selectedBeat()) { piece -> _state.update { it.copy(output = it.output + piece) } }
+        done("A proposal is ready for review")
+      } finally {
+        withContext(NonCancellable) { container.artifacts.release("note:$id") }
+      }
+    }
+  }
+
+  private fun selectedBeat(): String = checkNotNull(_state.value.beatId) { "Choose a part of the script first" }
+
   fun proposeFromClip(uri: Uri) = run("Reading the clip") {
     val clip = io { container.appContext.contentResolver.openInputStream(uri) }.let { requireNotNull(it) { "The clip cannot be read" } }
     val type = container.appContext.contentResolver.getType(uri) ?: "video/mp4"
@@ -267,7 +360,7 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
     val ref = container.artifacts.put(type, PrivacyScope.DEVICE_ONLY, "clip:$id", clip)
     try {
       _state.update { it.copy(output = "") }
-      container.workflows.proposeFromClip(id, ref, container.project.project.value.beats.first().id) { piece ->
+      container.workflows.proposeFromClip(id, ref, selectedBeat()) { piece ->
         _state.update { it.copy(output = it.output + piece) }
       }
       done("A proposal is ready for review")
@@ -317,6 +410,11 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
         _state.update { it.copy(busy = null) }
       }
     }
+  }
+
+  override fun onCleared() {
+    container.audioBridge.stopPlayback()
+    if (_state.value.recordingNote) container.audioBridge.stopRecordingAndBuildWav()
   }
 
   private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }

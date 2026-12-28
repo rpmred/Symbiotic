@@ -2,6 +2,7 @@ package ai.symbiotic.app.ui.mesh
 
 import ai.symbiotic.app.SymbioticContainer
 import ai.symbiotic.app.data.PersistedMeshState
+import ai.symbiotic.app.runtime.ConversationController
 import ai.symbiotic.core.contracts.AvatarEngineStatus
 import ai.symbiotic.core.contracts.DuplexEvent
 import ai.symbiotic.core.contracts.DuplexSession
@@ -15,20 +16,13 @@ import ai.symbiotic.core.contracts.ServiceNodeConfig
 import ai.symbiotic.core.contracts.SourceIngestRequest
 import ai.symbiotic.core.contracts.SpeechSynthesisRequest
 import ai.symbiotic.core.contracts.VoiceDescriptor
-import ai.symbiotic.core.contracts.mesh.ConversationConfig
-import ai.symbiotic.core.contracts.mesh.ConversationInput
-import ai.symbiotic.core.contracts.mesh.ConversationOutput
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.GenerateImage
 import ai.symbiotic.core.contracts.mesh.GenerateImageInput
 import ai.symbiotic.core.contracts.mesh.GenerateImageOutput
 import ai.symbiotic.core.contracts.mesh.JobHandle
-import ai.symbiotic.core.contracts.mesh.LiveSession
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.RequestOptions
-import ai.symbiotic.core.contracts.mesh.SessionAdmission
-import ai.symbiotic.core.contracts.mesh.SessionOptions
-import ai.symbiotic.core.contracts.mesh.VoiceConversation
 import ai.symbiotic.core.contracts.mesh.orThrow
 import ai.symbiotic.core.providers.ComfyTemplate
 import androidx.lifecycle.ViewModel
@@ -42,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +54,7 @@ data class MeshUiState(
   val voices: List<VoiceDescriptor> = emptyList(),
   val selectedVoiceId: String = "",
   val isRecording: Boolean = false,
+  val isTalking: Boolean = false,
   val lastTranscript: String = "",
   // Open Notebook workspace state
   val notebooks: List<NotebookSummary> = emptyList(),
@@ -90,7 +86,7 @@ class MeshViewModel(
   val uiState: StateFlow<MeshUiState> = _uiState.asStateFlow()
 
   private var activeDuplexSession: DuplexSession? = null
-  private var conversation: LiveSession<ConversationInput, ConversationOutput>? = null
+  private val conversation = ConversationController(container.host, container.audioBridge, viewModelScope)
   private var duplexJob: Job? = null
 
   init {
@@ -410,62 +406,44 @@ class MeshViewModel(
   }
 
   private suspend fun openConversation() {
-    val admission = container.host.openSession(
-      VoiceConversation,
-      ConversationConfig(),
-      SessionOptions(
-        callerId = "duplex-panel",
-        allowedLocations = listOf(ExecutionLocation.CONFIGURED_SERVICE),
-        inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
-        owner = viewModelScope.coroutineContext[Job],
-      ),
-    )
-    val session = when (admission) {
-      is SessionAdmission.Opened -> admission.session
-      is SessionAdmission.Overloaded -> error("The host is busy (${admission.scope})")
-      is SessionAdmission.Rejected -> error(admission.reason)
-    }
-    conversation = session
-    logDuplex("Session opened for ${ServiceKind.SOPHON_REALTIME.displayName}")
+    conversation.close()
+    conversation.open(ExecutionLocation.CONFIGURED_SERVICE)
     _uiState.update { it.copy(duplexConnectedKind = ServiceKind.SOPHON_REALTIME) }
     duplexJob = viewModelScope.launch {
-      session.output.collect { packet ->
-        when (val output = packet.value) {
-          is ConversationOutput.Heard -> logDuplex("Heard: ${output.text}")
-          is ConversationOutput.TurnDone -> logDuplex("Reply: ${output.reply}")
-          is ConversationOutput.TurnFailed -> logDuplex("Failed: ${output.message}")
-          is ConversationOutput.Speech, is ConversationOutput.Token -> Unit
-        }
+      conversation.state.takeWhile { it.open }.collect { live ->
+        val lines = live.lines.asReversed()
+        _uiState.update { it.copy(isTalking = live.listening, duplexLog = if (live.reply.isEmpty()) lines else listOf(live.reply) + lines) }
       }
-      val receipt = session.awaitEnd()
-      logDuplex("Ended: ${receipt.endReason}")
-      _uiState.update { it.copy(duplexConnectedKind = null) }
+      _uiState.update { it.copy(duplexConnectedKind = null, isTalking = false) }
     }
   }
-
-  private fun logDuplex(line: String) = _uiState.update { it.copy(duplexLog = (listOf(line) + it.duplexLog).take(30)) }
 
   fun sendDuplexText(text: String) = runTracked("Sending message...") {
-    val live = conversation
-    if (live != null) {
-      live.send(ConversationInput.Text(text), System.nanoTime() / 1_000)
+    if (conversation.state.value.open) {
+      conversation.say(text)
     } else {
       requireNotNull(activeDuplexSession) { "Connect a duplex session first" }.sendText(text)
+      _uiState.update { it.copy(duplexLog = (listOf("you: $text") + it.duplexLog).take(30)) }
     }
-    _uiState.update { it.copy(duplexLog = (listOf("you: $text") + it.duplexLog).take(30)) }
   }
 
+  fun startTalking() = runTracked("Listening...") { conversation.listen() }
+
+  fun stopTalking() = runTracked("Sending speech...") { conversation.finishSpeaking() }
+
   fun interruptDuplex() = runTracked("Sending interrupt...") {
-    val live = conversation
-    if (live != null) live.interrupt() else requireNotNull(activeDuplexSession) { "No active duplex session" }.interrupt()
-    _uiState.update { it.copy(duplexLog = (listOf("Sent barge-in interrupt") + it.duplexLog).take(30)) }
+    if (conversation.state.value.open) {
+      conversation.interrupt()
+    } else {
+      requireNotNull(activeDuplexSession) { "No active duplex session" }.interrupt()
+      _uiState.update { it.copy(duplexLog = (listOf("Sent barge-in interrupt") + it.duplexLog).take(30)) }
+    }
   }
 
   fun disconnectDuplex() {
     duplexJob?.cancel()
     duplexJob = null
-    conversation?.let { live -> viewModelScope.launch { live.close() } }
-    conversation = null
+    viewModelScope.launch { conversation.close() }
     val session = activeDuplexSession
     activeDuplexSession = null
     if (session != null) {

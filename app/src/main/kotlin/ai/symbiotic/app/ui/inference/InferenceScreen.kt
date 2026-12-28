@@ -1,5 +1,6 @@
 package ai.symbiotic.app.ui.inference
 
+import ai.symbiotic.app.ui.TalkButton
 import ai.symbiotic.core.domain.ProjectCommand
 import ai.symbiotic.core.domain.ProposalStatus
 import ai.symbiotic.feature.companion.Speaker
@@ -71,7 +72,8 @@ fun InferenceScreen(state: InferenceUiState, viewModel: InferenceViewModel, onBa
       item { GenerateCard(state, viewModel) }
       item { NotebookCard(state, viewModel) }
       item { CompanionCard(state, viewModel) }
-      item { ClipCard(state, viewModel) }
+      item { VoiceCard(state, viewModel) }
+      item { ScriptCard(state, viewModel) }
       item { MacCard(state, viewModel) }
     }
   }
@@ -142,6 +144,10 @@ private fun ModelsCard(state: InferenceUiState, viewModel: InferenceViewModel) =
           TextButton(onClick = { viewModel.remove(model.digest) }, enabled = state.busy == null) { Text("Remove") }
         } else {
           OutlinedButton(onClick = { viewModel.install(model.digest) }, enabled = !model.installing) { Text("Install") }
+          val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let { viewModel.import(model.digest, it) }
+          }
+          TextButton(onClick = { file.launch(arrayOf("*/*")) }, enabled = state.busy == null && !model.installing) { Text("Import file") }
         }
       }
     }
@@ -215,6 +221,7 @@ private fun CompanionCard(state: InferenceUiState, viewModel: InferenceViewModel
   state.turns.takeLast(12).forEach { turn ->
     val speaker = if (turn.speaker == Speaker.USER) "You" else state.session?.title
     Text("$speaker: ${turn.text}${if (turn.interrupted) " (interrupted)" else ""}")
+    if (turn.speaker != Speaker.USER) TextButton(onClick = { viewModel.speak(turn) }, enabled = state.busy == null) { Text("Speak") }
   }
   if (state.typing.isNotEmpty()) Text("${state.session?.title}: ${state.typing}")
   if (state.session != null) {
@@ -232,7 +239,43 @@ private fun CompanionCard(state: InferenceUiState, viewModel: InferenceViewModel
 }
 
 @Composable
-private fun ClipCard(state: InferenceUiState, viewModel: InferenceViewModel) = Section("Script from a clip") {
+private fun VoiceCard(state: InferenceUiState, viewModel: InferenceViewModel) = Section("Voice conversation") {
+  val live = state.conversation
+  if (!live.open) {
+    Text(
+      "Runs on this phone. It needs a text model, and a speech recognition model from the Xybrid page.",
+      style = MaterialTheme.typography.bodySmall,
+    )
+    Button(onClick = viewModel::openConversation, enabled = state.busy == null, modifier = Modifier.testTag("voice_start")) { Text("Start") }
+  } else {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      TalkButton(live.listening, "Talk", "Send", viewModel::listen, viewModel::finishSpeaking)
+      OutlinedButton(onClick = viewModel::interrupt) { Text("Interrupt") }
+      TextButton(onClick = viewModel::closeConversation) { Text("End") }
+    }
+  }
+  live.lines.takeLast(8).forEach { Text(it) }
+  if (live.reply.isNotEmpty()) Text(live.reply)
+}
+
+@Composable
+private fun ScriptCard(state: InferenceUiState, viewModel: InferenceViewModel) = Section("Script") {
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    state.project?.beats.orEmpty().forEach { beat ->
+      FilterChip(
+        selected = beat.id == state.beatId,
+        onClick = { viewModel.selectBeat(beat.id) },
+        label = { Text(beat.kind.name.lowercase().replace('_', ' ')) },
+      )
+    }
+  }
+  val script = state.project?.beats?.firstOrNull { it.id == state.beatId }?.script.orEmpty()
+  Text(script.ifEmpty { "This part has no script yet." }, modifier = Modifier.testTag("script"))
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    TextButton(onClick = viewModel::undo, enabled = state.busy == null) { Text("Undo") }
+    TextButton(onClick = viewModel::redo, enabled = state.busy == null) { Text("Redo") }
+    TalkButton(state.recordingNote, "Say a change", "Stop and rewrite", viewModel::startNote, viewModel::finishNote, enabled = state.busy == null)
+  }
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     uri?.let(viewModel::proposeFromClip)
   }
@@ -240,7 +283,7 @@ private fun ClipCard(state: InferenceUiState, viewModel: InferenceViewModel) = S
     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
     enabled = state.busy == null,
   ) {
-    Text("Choose a clip")
+    Text("Write from a clip")
   }
   state.proposals.filter { it.status == ProposalStatus.PENDING || it.status == ProposalStatus.CONFLICTED }.forEach { proposal ->
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -1,8 +1,8 @@
 package ai.symbiotic.core.host
 
-import ai.symbiotic.core.host.testing.JdbcDatabase
 import ai.symbiotic.core.contracts.mesh.Admission
 import ai.symbiotic.core.contracts.mesh.CancelDisposition
+import ai.symbiotic.core.contracts.mesh.Digest
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
 import ai.symbiotic.core.contracts.mesh.FailureCode
 import ai.symbiotic.core.contracts.mesh.GenerateText
@@ -17,17 +17,28 @@ import ai.symbiotic.core.contracts.mesh.TranscribeInput
 import ai.symbiotic.core.contracts.mesh.Transcribe
 import ai.symbiotic.core.contracts.mesh.orThrow
 import ai.symbiotic.core.contracts.mesh.putBytes
+import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.spi.BundleFile
+import ai.symbiotic.core.spi.BundleManifest
+import ai.symbiotic.core.spi.FileRole
 import ai.symbiotic.core.spi.PluginResult
 import ai.symbiotic.core.spi.ReapablePlugin
 import ai.symbiotic.core.spi.RuntimePlugin
+import ai.symbiotic.core.spi.SmokeCheck
+import ai.symbiotic.core.spi.VerifiedBundle
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -44,6 +55,7 @@ class InferenceHostTest {
   private val databases = mutableListOf<JdbcDatabase>()
   private val store = FileArtifactStore(dir.resolve("artifacts"))
   private val profiles = DeviceProfiles(null, "test-device")
+  private val evidence = CopyOnWriteArrayList<Evidence>()
 
   @After
   fun tearDown() = runBlocking {
@@ -60,7 +72,9 @@ class InferenceHostTest {
     database: File = dir.resolve("jobs.db"),
   ): InferenceHost {
     val db = JdbcDatabase(database).also { databases += it }
-    return InferenceHost(store, SqlJobJournal(db), plugins.toList(), listOf(inventory), profiles, config = config)
+    return InferenceHost(
+      store, SqlJobJournal(db), plugins.toList(), listOf(inventory), profiles, config = config, evidence = evidence::add, memoryBytes = { 500 },
+    )
       .also { hosts += it }
   }
 
@@ -157,6 +171,100 @@ class InferenceHostTest {
       host.submit(GenerateText, prompt("q"), options("q$i").copy(modelPin = ModelPin(k.bundleDigest))).orThrow().await().orThrow()
     }
     assertEquals(setOf(keyB), host.residentModels())
+  }
+
+  /** A bundle whose smoke check wants [answer]. */
+  private fun checked(name: String, answer: String): VerifiedBundle {
+    val manifest = BundleManifest(
+      id = name, version = "1", family = "test", operations = setOf(GenerateText.id), pluginIds = setOf(name),
+      files = listOf(BundleFile(FileRole.WEIGHTS, "w", Digest.of(name), 1, "https://example.invalid/w")),
+      license = "test", sourceRevision = "1", quantization = "none", maxContextTokens = 512, estimatedFootprintBytes = 100,
+      smokeCheck = SmokeCheck("check", answer),
+    )
+    return bundleFor(name).copy(manifest = manifest)
+  }
+
+  @Test
+  fun aPairIsAllowedOnlyAfterBothAnswerWhileLoadedTogether() = test {
+    val meeting = CyclicBarrier(2)
+    var together = false
+    val both: TextHandler = { _, _, _ ->
+      // The first load checks each model alone. During the trial each waits for the other.
+      if (together) withContext(Dispatchers.IO) { meeting.await(5, TimeUnit.SECONDS) }
+      text("yes")
+    }
+    val a = ScriptedPlugin("a", handler = both)
+    val b = ScriptedPlugin("b", handler = both)
+    val bundles = listOf(checked("a", "yes"), checked("b", "yes"))
+    val host = host(a, b, inventory = ListInventory(*bundles.toTypedArray()))
+    bundles.forEach { host.activate(GenerateText.id, it.digest).getOrThrow() }
+    together = true
+    val pair = host.measurePair(GenerateText.id, bundles[0].digest, bundles[1].digest).getOrThrow()
+    assertEquals(500, pair.measuredPeakBytes)
+    assertEquals(2, host.residentModels().size)
+    assertTrue(profiles.coResident(pair.a, pair.b))
+  }
+
+  @Test
+  fun aPairThatFailsItsTrialStaysForbidden() = test {
+    val a = ScriptedPlugin("a", handler = { _, _, _ -> text("yes") })
+    val b = ScriptedPlugin("b", handler = { _, _, _ -> text("no") })
+    val bundles = listOf(checked("a", "yes"), checked("b", "yes"))
+    val host = host(a, b, inventory = ListInventory(*bundles.toTypedArray()))
+    assertTrue(host.measurePair(GenerateText.id, bundles[0].digest, bundles[1].digest).isFailure)
+    assertFalse(profiles.coResident(ModelKey("a", bundles[0].digest), ModelKey("b", bundles[1].digest)))
+    assertEquals(emptySet<ModelKey>(), host.residentModels())
+    host.submit(GenerateText, prompt("x"), options("k")).orThrow().await().orThrow()
+  }
+
+  @Test
+  fun theMacTakesAStageThePhoneIsTooSlowFor() = test {
+    val phone = ScriptedPlugin("phone")
+    val mac = ScriptedPlugin("mac", ExecutionLocation.PAIRED_MAC)
+    val host = host(phone, mac)
+    val key = ModelKey("phone", bundleFor("phone").digest)
+    val shared = options("k").copy(
+      allowedLocations = listOf(ExecutionLocation.ON_DEVICE, ExecutionLocation.PAIRED_MAC),
+      inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
+      deadlineMs = System.currentTimeMillis() + 10_000,
+    )
+    profiles.recordRun(key, GenerateText.id, totalMs = 60_000, firstDeltaMs = null, memoryBytes = null)
+    val receipt = host.submit(GenerateText, prompt("x"), shared).orThrow().await().orThrow().receipt
+    assertEquals(ExecutionLocation.PAIRED_MAC, receipt.location)
+    assertTrue(receipt.placementReason, "deadline" in receipt.placementReason)
+    // The same deadline never sends private data away. The job fails instead.
+    val private = shared.copy(idempotencyKey = "p", inlineScope = PrivacyScope.DEVICE_ONLY)
+    assertTrue(host.submit(GenerateText, prompt("x"), private).orThrow().await() is Outcome.Failed)
+    assertEquals(1, mac.runs.get())
+  }
+
+  @Test
+  fun everyEndingLeavesEvidenceWithoutContent() = test {
+    val started = CompletableDeferred<Unit>()
+    val plugin = ScriptedPlugin("a", handler = { prompt, _, signal ->
+      when (prompt) {
+        "fail" -> PluginResult.Failed(FailureCode.EXECUTION_FAILED, "secret words", transient = false)
+        "wait" -> {
+          started.complete(Unit)
+          while (!signal.isCancelled) delay(1)
+          PluginResult.Cancelled(CancelDisposition.STOPPED_CLEANLY)
+        }
+        else -> text("secret words")
+      }
+    })
+    val host = host(plugin)
+    host.submit(GenerateText, prompt("ok"), options("1")).orThrow().await()
+    host.submit(GenerateText, prompt("fail"), options("2")).orThrow().await()
+    val waiting = host.submit(GenerateText, prompt("wait"), options("3")).orThrow()
+    started.await()
+    waiting.cancel()
+    waiting.await()
+    val jobs = evidence.map { it as Evidence.JobEnded }
+    assertEquals(listOf(JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED), jobs.map { it.state })
+    assertEquals(FailureCode.EXECUTION_FAILED, jobs[1].failure)
+    assertEquals(CancelDisposition.STOPPED_CLEANLY, jobs[2].disposition)
+    assertTrue(jobs[2].cancelLatencyMs!! >= 0)
+    assertFalse("secret" in Json.encodeToString(jobs))
   }
 
   @Test

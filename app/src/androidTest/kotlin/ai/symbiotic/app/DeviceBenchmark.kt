@@ -10,8 +10,6 @@ import ai.symbiotic.core.contracts.mesh.ModelPin
 import ai.symbiotic.core.contracts.mesh.Outcome
 import ai.symbiotic.core.contracts.mesh.RequestOptions
 import ai.symbiotic.core.contracts.mesh.orThrow
-import ai.symbiotic.core.host.CoResidentPair
-import ai.symbiotic.core.host.ModelKey
 import ai.symbiotic.core.host.SchedulerMode
 import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.spi.BundleManifest
@@ -53,11 +51,10 @@ class DeviceBenchmark {
       container.installer.ensureInstalled(interactive.digest)
       measure("fifo", SchedulerMode.FIFO)
       measure("priority", SchedulerMode.PRIORITY)
-      // Last, because the pair stays on the list for this device. Ask for it only where both models fit.
+      // Last, because the pair stays on the list for this device.
       if (InstrumentationRegistry.getArguments().getString("coResidency") == "true") {
-        val keys = listOf(key(background), key(interactive))
-        val peak = keys.sumOf { container.profiles.profile(it).peakMemoryBytes ?: 0 }
-        container.profiles.allowCoResidency(CoResidentPair(keys[0], keys[1], peak))
+        val pair = container.host.measurePair(GenerateText.id, background.digest, interactive.digest).getOrThrow()
+        log("both models loaded and running: ${mib(pair.measuredPeakBytes)}")
         measure("co-residency", SchedulerMode.PRIORITY)
       }
     }
@@ -112,8 +109,6 @@ class DeviceBenchmark {
 
   private fun percentile(samples: List<Sample>, percent: Int, value: (Sample) -> Long): Long =
     samples.map(value).sorted()[(samples.size * percent + 99) / 100 - 1]
-
-  private fun key(model: BundleManifest) = ModelKey(model.pluginIds.single(), model.digest)
 
   private fun mib(bytes: Long?) = "${(bytes ?: 0) shr 20} MiB"
 

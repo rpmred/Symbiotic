@@ -21,9 +21,14 @@ import ai.symbiotic.core.contracts.mesh.Receipt
 import ai.symbiotic.core.contracts.mesh.RequestOptions
 import ai.symbiotic.core.contracts.mesh.SessionAdmission
 import ai.symbiotic.core.contracts.mesh.SessionOptions
+import ai.symbiotic.core.contracts.mesh.Synthesize
+import ai.symbiotic.core.contracts.mesh.SynthesizeInput
+import ai.symbiotic.core.contracts.mesh.Transcribe
+import ai.symbiotic.core.contracts.mesh.TranscribeInput
 import ai.symbiotic.core.contracts.mesh.VoiceConversation
 import ai.symbiotic.core.contracts.mesh.orThrow
 import ai.symbiotic.core.domain.DispatchResult
+import ai.symbiotic.core.host.install.InstallPhase
 import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.spi.BundleManifest
@@ -72,8 +77,15 @@ class DeviceGateTest {
   private val modelA = StarterCatalog.qwen3LiteRt
   private val modelB = StarterCatalog.qwen25Gguf
 
+  /** With `-e stoppedAt BYTES`, the script already stopped the application during this download. */
   @Test
   fun gate2a_firstLaunchInstallsAModel() = gate(20) {
+    InstrumentationRegistry.getArguments().getString("stoppedAt")?.toLong()?.let { before ->
+      val resumed = container.installer.status.first { all -> all.values.any { it.phase == InstallPhase.DOWNLOADING && it.doneBytes > 0 } }
+        .values.maxOf { it.doneBytes }
+      note("stopped at $before bytes, resumed at $resumed")
+      assertTrue("$resumed < $before", resumed >= before)
+    }
     while (container.installer.bundles().none { GenerateText.id in it.operations }) {
       container.installer.status.value.values.forEach { note("install ${it.phase} ${it.doneBytes}/${it.totalBytes} ${it.problem.orEmpty()}") }
       delay(5.seconds)
@@ -120,15 +132,20 @@ class DeviceGateTest {
   }
 
   @Test
-  fun gate3_bothEnginesRunOffline() = gate(10) {
+  fun gate3_enginesSwitchThereAndBackOffline() = gate(10) {
     install(modelA)
     install(modelB)
     shell("cmd connectivity airplane-mode enable")
     try {
       withTimeout(30.seconds) { while (container.device.downloadProblem() != "Waiting for a network") delay(200) }
-      for (model in listOf(modelA, modelB)) {
-        val (text, receipt) = ask(model, "What is the capital of France? Answer with one word.")
-        assertTrue(text, "paris" in text.lowercase())
+      val questions = listOf(
+        Triple(modelA, "What is the capital of France? Answer with one word.", "paris"),
+        Triple(modelB, "What is the capital of Italy? Answer with one word.", "rome"),
+        Triple(modelA, "What is the capital of Japan? Answer with one word.", "tokyo"),
+      )
+      for ((model, question, answer) in questions) {
+        val (text, receipt) = ask(model, question)
+        assertTrue(text, answer in text.lowercase())
         assertEquals(ExecutionLocation.ON_DEVICE, receipt.location)
         assertEquals(model.pluginIds.single(), receipt.pluginId)
         assertNotNull(receipt.firstDeltaMs)
@@ -275,6 +292,20 @@ class DeviceGateTest {
   }
 
   @Test
+  fun gate6e_speechIsSpokenAndHeardOnThePhone() = gate(10) {
+    val scope = PrivacyScope.DEVICE_ONLY
+    val voices = host.explain(Synthesize.id, scope, listOf(ExecutionLocation.ON_DEVICE))
+    assumeTrue("No voice is installed: ${voices.rejected}", voices.providers.isNotEmpty())
+    container.xybridAdapter.downloadModel("whisper-tiny")
+    val options = RequestOptions("gate-test", UUID.randomUUID().toString())
+    val spoken = host.submit(Synthesize, SynthesizeInput("The yellow submarine is under the bridge."), options).orThrow().await().orThrow()
+    val heard = host.submit(Transcribe, TranscribeInput(spoken.value.audio), options.copy(idempotencyKey = UUID.randomUUID().toString()))
+      .orThrow().await().orThrow()
+    note("${spoken.receipt.pluginId} spoke ${spoken.value.durationMs} ms and ${heard.receipt.pluginId} heard: ${heard.value.text}")
+    assertTrue(heard.value.text, "submarine" in heard.value.text.lowercase() && "bridge" in heard.value.text.lowercase())
+  }
+
+  @Test
   fun gate6d_lowMemoryUnloadsIdleModels() = gate(5) {
     install(modelB)
     ask(modelB, "Say hello.")
@@ -320,7 +351,7 @@ class DeviceGateTest {
     val r = done.receipt
     note(
       "${r.pluginId} ${r.bundleDigest.short} on ${r.actualBackend}: warm=${r.warmStart} load=${r.coldLoadMs} ms " +
-        "first=${r.firstDeltaMs} ms total=${r.totalMs} ms, resident=${host.residentModels().size}",
+        "first=${r.firstDeltaMs} ms total=${r.totalMs} ms, resident=${host.residentModels().size}, answer: ${done.value.text.take(120)}",
     )
     return done.value.text to r
   }
