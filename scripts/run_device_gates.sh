@@ -89,7 +89,7 @@ if [[ $extra == 1 ]]; then
 fi
 
 device logcat -d -v time >"$out/logcat.txt"
-grep "SymbioticGate" "$out/logcat.txt" >"$out/notes.txt" || true
+grep "SymbioticGate" "$out/logcat.txt" | grep -v "install DOWNLOADING" | tee "$out/notes.txt" || true
 device exec-out run-as $package cat files/evidence/receipts.jsonl >"$out/receipts.jsonl" || true
 device shell svc power stayon false
 

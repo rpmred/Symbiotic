@@ -77,15 +77,9 @@ class XybridPlugin(private val runtime: XybridOnDeviceAdapter) : RuntimePlugin, 
     id, *files.flatMap { file -> listOf(file.relativeTo(directory).path, file.inputStream().use { Digest.of(it).sha256Hex }) }.toTypedArray(),
   )
 
-  /** The SDK reports a model's purpose only after loading it, so this reads the steps in its metadata. */
-  private fun operations(directory: File): Set<String> {
-    val metadata = directory.resolve("model_metadata.json").takeIf { it.isFile }?.readText() ?: return emptySet()
-    return when {
-      "TTSAudioEncode" in metadata -> setOf(Synthesize.id)
-      "CTCDecode" in metadata || "WhisperDecode" in metadata -> setOf(Transcribe.id)
-      else -> emptySet()
-    }
-  }
+  /** The SDK reports a model's purpose only after loading it, so this reads the model's metadata. */
+  private fun operations(directory: File): Set<String> =
+    directory.resolve("model_metadata.json").takeIf { it.isFile }?.let { XybridMetadata.operations(it.readText()) }.orEmpty()
 
   override suspend fun probe(bundle: VerifiedBundle, level: ProbeLevel): ProbeVerdict = withContext(Dispatchers.IO) {
     runtime.ensureInitialized()

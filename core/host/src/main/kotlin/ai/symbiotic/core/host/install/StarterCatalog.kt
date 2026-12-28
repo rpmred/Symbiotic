@@ -14,7 +14,7 @@ object StarterCatalog {
   const val LITERT_LM_PLUGIN = "litert-lm"
   const val LLAMA_CPP_PLUGIN = "llama.cpp"
 
-  private val smoke = SmokeCheck("What is the capital of France? Answer with one word.", "(?i)paris")
+  private val smoke = SmokeCheck("What is the capital of France?", "(?i)paris")
 
   /** Engine A. The smaller file of the pair, so a clean installation starts with it. */
   val qwen3LiteRt = BundleManifest(

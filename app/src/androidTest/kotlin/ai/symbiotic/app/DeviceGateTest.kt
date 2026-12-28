@@ -33,6 +33,7 @@ import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.spi.BundleManifest
 import ai.symbiotic.feature.notebook.NotebookAnswer
+import ai.xybrid.Xybrid
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.os.Process
@@ -41,6 +42,7 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -139,9 +141,9 @@ class DeviceGateTest {
     try {
       withTimeout(30.seconds) { while (container.device.downloadProblem() != "Waiting for a network") delay(200) }
       val questions = listOf(
-        Triple(modelA, "What is the capital of France? Answer with one word.", "paris"),
-        Triple(modelB, "What is the capital of Italy? Answer with one word.", "rome"),
-        Triple(modelA, "What is the capital of Japan? Answer with one word.", "tokyo"),
+        Triple(modelA, "What is the capital of France?", "paris"),
+        Triple(modelB, "What is the capital of Italy?", "rome"),
+        Triple(modelA, "What is the capital of Japan?", "tokyo"),
       )
       for ((model, question, answer) in questions) {
         val (text, receipt) = ask(model, question)
@@ -212,7 +214,7 @@ class DeviceGateTest {
   @Test
   fun gate5_anInterruptedClipWorkflowResumesIntoAProposal() = gate(15) {
     install(modelB)
-    container.xybridAdapter.downloadModel("whisper-tiny")
+    installSpeechRecognition()
     val id = UUID.randomUUID().toString()
     val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("speech_clip.mp4").let {
       container.artifacts.put("video/mp4", PrivacyScope.DEVICE_ONLY, "test:$id", it)
@@ -296,7 +298,7 @@ class DeviceGateTest {
     val scope = PrivacyScope.DEVICE_ONLY
     val voices = host.explain(Synthesize.id, scope, listOf(ExecutionLocation.ON_DEVICE))
     assumeTrue("No voice is installed: ${voices.rejected}", voices.providers.isNotEmpty())
-    container.xybridAdapter.downloadModel("whisper-tiny")
+    installSpeechRecognition()
     val options = RequestOptions("gate-test", UUID.randomUUID().toString())
     val spoken = host.submit(Synthesize, SynthesizeInput("The yellow submarine is under the bridge."), options).orThrow().await().orThrow()
     val heard = host.submit(Transcribe, TranscribeInput(spoken.value.audio), options.copy(idempotencyKey = UUID.randomUUID().toString()))
@@ -331,6 +333,14 @@ class DeviceGateTest {
     note("$receipt")
     assertEquals(ExecutionLocation.PAIRED_MAC, receipt.location)
     assertNotNull(receipt.peerId)
+  }
+
+  private suspend fun installSpeechRecognition() {
+    container.xybridAdapter.downloadModel("whisper-tiny")
+    val route = host.explain(Transcribe.id, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.ON_DEVICE))
+    val metadata = Xybrid.cachedModelPath("whisper-tiny")?.let(::File)?.let { if (it.isDirectory) it else it.parentFile }
+      ?.resolve("model_metadata.json")
+    assertTrue("$route ${metadata?.takeIf { it.isFile }?.readText()}", route.providers.isNotEmpty())
   }
 
   private suspend fun install(model: BundleManifest) {

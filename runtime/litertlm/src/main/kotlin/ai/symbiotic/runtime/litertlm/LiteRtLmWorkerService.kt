@@ -17,6 +17,7 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import java.io.File
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -123,6 +124,7 @@ class LiteRtLmWorkerService : Service() {
       ),
       maxOutputToken = input.maxOutputTokens,
       enableResponseFormat = input.schema != null,
+      thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
     )
     engine.createConversation(config).use { conversation ->
       synchronized(lock) {
