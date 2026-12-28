@@ -12,8 +12,12 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Response
@@ -36,13 +40,40 @@ class AiriAdapterTest {
   @After
   fun tearDown() = server.close()
 
-  private fun serve(vararg messages: String) = server.enqueue(
+  private fun serve(vararg afterAnnounce: String) = server.enqueue(
     MockResponse.Builder().webSocketUpgrade(
       object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) = messages.forEach { webSocket.send(it) }
-
         override fun onMessage(webSocket: WebSocket, text: String) {
-          received += text
+          val envelope = Json.parseToJsonElement(text).jsonObject
+          val event = envelope["json"]?.jsonObject ?: envelope
+          val type = event["type"]?.jsonPrimitive?.contentOrNull
+          val data = event["data"]?.jsonObject
+          when (type) {
+            "module:authenticate" -> {
+              val ok = data?.get("token")?.jsonPrimitive?.contentOrNull == "token"
+              webSocket.send(
+                buildJsonObject {
+                  putJsonObject("json") {
+                    put("type", "module:authenticated")
+                    putJsonObject("data") { put("authenticated", ok) }
+                  }
+                }.toString(),
+              )
+            }
+            "extension:module:announce" -> {
+              val id = data?.get("identity")?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+              webSocket.send(
+                buildJsonObject {
+                  putJsonObject("json") {
+                    put("type", "extension:module:announced")
+                    putJsonObject("data") { putJsonObject("identity") { put("id", id) } }
+                  }
+                }.toString(),
+              )
+              afterAnnounce.forEach { webSocket.send(it) }
+            }
+            else -> received += text
+          }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -55,9 +86,9 @@ class AiriAdapterTest {
   @Test
   fun chatOutputBecomesTextAndOtherEventsPassThrough() = test {
     serve(
-      """{"type":"module:announce","data":{}}""",
-      """{"type":"output:gen-ai:chat:message","data":{"text":"Hello"}}""",
-      """{"type":"output:gen-ai:chat:delta","data":{"delta":" there"}}""",
+      """{"json":{"type":"module:announce","data":{}}}""",
+      """{"json":{"type":"output:gen-ai:chat:message","data":{"text":"Hello"}}}""",
+      """{"json":{"type":"output:gen-ai:chat:delta","data":{"delta":" there"}}}""",
     )
     val session = adapter.openSession(config)
     val events = session.events.take(4).toList()
@@ -75,7 +106,10 @@ class AiriAdapterTest {
     val session = adapter.openSession(config)
     session.sendText("hi")
     session.interrupt()
-    val sent = List(2) { Json.parseToJsonElement(received.poll(5, TimeUnit.SECONDS)!!).jsonObject }
+    val sent = List(2) {
+      val env = Json.parseToJsonElement(received.poll(5, TimeUnit.SECONDS)!!).jsonObject
+      env["json"]!!.jsonObject
+    }
     assertEquals(listOf("input:text", "input:interrupt"), sent.map { it.getValue("type").jsonPrimitive.content })
     assertEquals("hi", sent[0].getValue("data").jsonObject.getValue("text").jsonPrimitive.content)
     session.close()
