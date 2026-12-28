@@ -17,13 +17,15 @@ internal object XybridMetadata {
     } ?: return emptySet()
     val task = root.objectAt("metadata").textAt("task")
     val steps = (root["postprocessing"] as? List<*>).orEmpty().mapNotNull { (it as? JsonObject).textAt("type") }
-    val architecture = root.objectAt("execution_template").textAt("architecture")
+    val template = root.objectAt("execution_template").textAt("type")
     return when {
+      // Xybrid's Android library is built without the runtime that these files need.
+      template == "SafeTensors" -> emptySet()
       task in setOf("text-to-speech", "tts") || "TTSAudioEncode" in steps -> setOf(Synthesize.id)
       task in setOf("automatic-speech-recognition", "speech-recognition", "asr") -> setOf(Transcribe.id)
       steps.any { it == "CTCDecode" || it == "WhisperDecode" } -> setOf(Transcribe.id)
-      // Whisper on the SafeTensors runtime returns text directly and lists no decoding step.
-      architecture.contains("whisper", ignoreCase = true) -> setOf(Transcribe.id)
+      // A GGML Whisper model returns text directly and lists no decoding step.
+      template.contains("whisper", ignoreCase = true) -> setOf(Transcribe.id)
       else -> emptySet()
     }
   }

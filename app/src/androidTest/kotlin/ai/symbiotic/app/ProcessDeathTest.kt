@@ -37,7 +37,7 @@ class ProcessDeathTest {
     assumeTrue("Run by the script", half == "die")
     withTimeout(15.minutes) {
       container.installer.ensureInstalled(StarterCatalog.qwen25Gguf.digest)
-      container.xybridAdapter.downloadModel("whisper-tiny")
+      container.xybridAdapter.downloadModel(SPEECH_RECOGNITION)
       val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("speech_clip.mp4").let {
         container.artifacts.put("video/mp4", PrivacyScope.DEVICE_ONLY, "test:$WORKFLOW", it)
       }
@@ -54,6 +54,7 @@ class ProcessDeathTest {
   fun gate5_part2_theNextProcessFinishesWithoutListeningAgain(): Unit = runBlocking {
     assumeTrue("Run by the script", half == "resume")
     val beat = container.project.project.value.beats.last()
+    assertTrue("Nothing was transcribed before the kill", finished(Transcribe.id).isNotEmpty())
     // The application resumes unfinished workflows by itself when it starts.
     val proposal = withTimeout(10.minutes) { container.project.proposals.first { all -> all.any { it.beatId == beat.id } } }
       .last { it.beatId == beat.id }

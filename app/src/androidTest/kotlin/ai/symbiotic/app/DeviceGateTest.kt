@@ -19,6 +19,7 @@ import ai.symbiotic.core.contracts.mesh.Packet
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
 import ai.symbiotic.core.contracts.mesh.Receipt
 import ai.symbiotic.core.contracts.mesh.RequestOptions
+import ai.symbiotic.core.contracts.mesh.Sampling
 import ai.symbiotic.core.contracts.mesh.SessionAdmission
 import ai.symbiotic.core.contracts.mesh.SessionOptions
 import ai.symbiotic.core.contracts.mesh.Synthesize
@@ -336,9 +337,9 @@ class DeviceGateTest {
   }
 
   private suspend fun installSpeechRecognition() {
-    container.xybridAdapter.downloadModel("whisper-tiny")
+    container.xybridAdapter.downloadModel(SPEECH_RECOGNITION)
     val route = host.explain(Transcribe.id, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.ON_DEVICE))
-    val metadata = Xybrid.cachedModelPath("whisper-tiny")?.let(::File)?.let { if (it.isDirectory) it else it.parentFile }
+    val metadata = Xybrid.cachedModelPath(SPEECH_RECOGNITION)?.let(::File)?.let { if (it.isDirectory) it else it.parentFile }
       ?.resolve("model_metadata.json")
     assertTrue("$route ${metadata?.takeIf { it.isFile }?.readText()}", route.providers.isNotEmpty())
   }
@@ -352,7 +353,7 @@ class DeviceGateTest {
   private suspend fun submit(model: BundleManifest?, prompt: String, maxTokens: Int): JobHandle<String, GenerateTextOutput> =
     host.submit(
       GenerateText,
-      GenerateTextInput(listOf(ChatMessage(ChatRole.USER, prompt)), maxOutputTokens = maxTokens),
+      GenerateTextInput(listOf(ChatMessage(ChatRole.USER, prompt)), maxOutputTokens = maxTokens, sampling = Sampling.GREEDY),
       RequestOptions("gate-test", UUID.randomUUID().toString(), modelPin = model?.let { ModelPin(it.digest) }),
     ).orThrow()
 
@@ -377,3 +378,6 @@ class DeviceGateTest {
     Log.i("SymbioticGate", text)
   }
 }
+
+/** The build of Whisper that runs on Xybrid's Android library. The plain `whisper-tiny` does not. */
+internal const val SPEECH_RECOGNITION = "whisper-tiny-ggml"

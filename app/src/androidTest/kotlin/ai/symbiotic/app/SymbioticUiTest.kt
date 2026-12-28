@@ -32,10 +32,11 @@ class SymbioticUiTest {
 
     // 1. Verify Hub renders Phase 1 services.
     composeRule.onNodeWithText("Symbiotic Mesh").assertIsDisplayed()
-    composeRule.onNodeWithTag("service_card_voicebox").assertIsDisplayed()
-    composeRule.onNodeWithTag("service_card_open_notebook").assertIsDisplayed()
+    showInHub("service_card_voicebox")
+    showInHub("service_card_open_notebook")
 
     // 2. Verify Routing Policy segmented button updates real registry state.
+    showInHub("routing_${RoutingPolicy.HOST_ONLY.name}")
     composeRule.onNodeWithTag("routing_${RoutingPolicy.HOST_ONLY.name}").performClick()
     composeRule.waitUntil(timeoutMillis = 3_000) {
       app.container.registry.routingPolicy.value == RoutingPolicy.HOST_ONLY
@@ -46,6 +47,7 @@ class SymbioticUiTest {
     }
 
     // 3. Apply shared host and verify it updates all remote service URLs.
+    showInHub("shared_host_input")
     composeRule.onNodeWithTag("shared_host_input").performTextClearance()
     composeRule.onNodeWithTag("shared_host_input").performTextInput("studio.local")
     composeRule.onNodeWithTag("apply_host_button").performClick()
@@ -55,6 +57,7 @@ class SymbioticUiTest {
     }
 
     // 4. Open Voicebox workspace, point at closed loopback port, Save & Probe -> must honestly report Unreachable.
+    showInHub("service_card_voicebox")
     composeRule.onNodeWithTag("service_card_voicebox").performClick()
     composeRule.onNodeWithTag("workspace_url_input").assertIsDisplayed()
     composeRule.onNodeWithTag("workspace_url_input").performTextClearance()
@@ -87,5 +90,11 @@ class SymbioticUiTest {
       ServiceReachability.RESEARCH_PENDING,
       app.container.registry.health.value[ServiceKind.STREAMING_SWAP]?.reachability,
     )
+  }
+
+  /** The hub is a lazy list, and small screens do not show all of it at once. */
+  private fun showInHub(tag: String) {
+    composeRule.onNodeWithTag("mesh_hub_list").performScrollToNode(hasTestTag(tag))
+    composeRule.onNodeWithTag(tag).assertIsDisplayed()
   }
 }

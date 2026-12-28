@@ -193,8 +193,7 @@ class LiteRtLmPlugin(private val context: Context, private val device: DeviceInf
       emit: suspend (String) -> Unit,
       signal: CancelSignal,
     ): PluginResult<GenerateTextOutput> {
-      val suffix = bundle.manifest?.runtime?.get("promptSuffix").orEmpty()
-      val request = GenerateRequest(UUID.randomUUID().toString(), bundleDigest.sha256Hex, input, suffix)
+      val request = GenerateRequest(UUID.randomUUID().toString(), bundleDigest.sha256Hex, input)
       val json = Json.encodeToString(GenerateRequest.serializer(), request)
       if (json.length > MAX_REQUEST_CHARS) {
         return PluginResult.Failed(FailureCode.EXECUTION_FAILED, "The prompt is too long", transient = false)

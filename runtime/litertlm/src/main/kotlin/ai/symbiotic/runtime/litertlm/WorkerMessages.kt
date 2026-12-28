@@ -14,8 +14,6 @@ internal data class GenerateRequest(
   val requestId: String,
   val modelId: String,
   val input: GenerateTextInput,
-  /** Added to the last user message, for models with a soft switch such as `/no_think`. */
-  val promptSuffix: String,
 )
 
 @Serializable

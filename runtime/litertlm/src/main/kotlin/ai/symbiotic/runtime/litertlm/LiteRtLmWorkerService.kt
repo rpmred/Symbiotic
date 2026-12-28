@@ -124,6 +124,7 @@ class LiteRtLmWorkerService : Service() {
       ),
       maxOutputToken = input.maxOutputTokens,
       enableResponseFormat = input.schema != null,
+      // Reasoning would use up the short replies that the workflows ask for.
       thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
     )
     engine.createConversation(config).use { conversation ->
@@ -136,7 +137,7 @@ class LiteRtLmWorkerService : Service() {
       // The engine reports each token as one message.
       val pieces = AtomicInteger()
       conversation.sendMessageStream(
-        text = last.text + request.promptSuffix,
+        text = last.text,
         callback = object : MessageCallback {
           override fun onMessage(message: Message) {
             pieces.incrementAndGet()

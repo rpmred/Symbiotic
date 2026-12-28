@@ -41,7 +41,6 @@ object StarterCatalog {
     estimatedFootprintBytes = 1_929L shl 20,
     constraints = BundleConstraints(abis = listOf("arm64-v8a", "x86_64"), minTotalRamBytes = 6_000_000_000),
     smokeCheck = smoke,
-    runtime = mapOf("promptSuffix" to " /no_think"),
   )
 
   /** Engine B, on a separate C++ runtime. */

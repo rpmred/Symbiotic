@@ -21,6 +21,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -329,18 +330,29 @@ class Media3RenderSpikeTest {
   }
 
   private fun copyCenterPixel(surface: Surface, thread: HandlerThread): Int {
-    val latch = CountDownLatch(1)
-    val resultRef = AtomicReference<Int>()
     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    PixelCopy.request(surface, bmp, { res ->
-      resultRef.set(res)
-      latch.countDown()
-    }, Handler(thread.looper))
-    assertTrue("PixelCopy timed out", latch.await(10, TimeUnit.SECONDS))
-    assertEquals(PixelCopy.SUCCESS, resultRef.get())
+    // A slow device can still be drawing its first frame.
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    var result = copyPixels(surface, bmp, thread)
+    while (result == PixelCopy.ERROR_SOURCE_NO_DATA && SystemClock.elapsedRealtime() < deadline) {
+      Thread.sleep(20)
+      result = copyPixels(surface, bmp, thread)
+    }
+    assertEquals(PixelCopy.SUCCESS, result)
     val pixel = bmp.getPixel(width / 2, height / 2)
     bmp.recycle()
     return pixel
+  }
+
+  private fun copyPixels(surface: Surface, into: Bitmap, thread: HandlerThread): Int {
+    val latch = CountDownLatch(1)
+    val result = AtomicReference<Int>()
+    PixelCopy.request(surface, into, {
+      result.set(it)
+      latch.countDown()
+    }, Handler(thread.looper))
+    assertTrue("PixelCopy timed out", latch.await(10, TimeUnit.SECONDS))
+    return result.get()
   }
 
   private fun sampleExportColorsAt(mp4: File, timesUs: List<Long>): List<Int> {
