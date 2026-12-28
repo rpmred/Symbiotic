@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Symbiotic — The Cathedral &amp; the Vault</title>
+  <meta name="description" content="A local-first AI mesh for your phone and Mac. A rite for taking intelligence home: the necessity, the architecture, the implementation, and the record.">
+  <meta name="theme-color" content="#0b0e11">
+  <meta property="og:title" content="Symbiotic — The Cathedral &amp; the Vault">
+  <meta property="og:description" content="In the beginning was the Word. Then the Word was rented. Symbiotic is the heist that brings it home.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rpmred.github.io/Symbiotic/">
+  <meta property="og:image" content="https://rpmred.github.io/Symbiotic/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/cormorant-garamond-roman.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/anton-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/css/site.css">
+  <script>document.documentElement.classList.remove('no-js');document.documentElement.classList.add('js');</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to the film</a>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="progress" aria-hidden="true"><span data-progress></span></div>
+
+  <header class="site-header" data-header>
+    <a class="brand" href="#overture" aria-label="Symbiotic — back to the overture">
+      <svg class="brand__mark" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M5 32V16a13 13 0 0 1 26 0v16" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M18 3v29M5 22h26M12 10.5v21.5M24 10.5v21.5" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".7"/>
+        <path d="M14 32v-9a4 4 0 0 1 8 0v9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </svg>
+      <span class="brand__text">
+        <span class="brand__name">SYMBIOTIC</span>
+        <span class="brand__sub">A local-first picture</span>
+      </span>
+    </a>
+
+    <nav class="site-nav" aria-label="Reels">
+      <a href="#theft" data-nav="theft">The Theft</a>
+      <a href="#vow" data-nav="vow">The Vow</a>
+      <a href="#architecture" data-nav="architecture">Architecture</a>
+      <a href="#cast" data-nav="cast">The Cast</a>
+      <a href="#record" data-nav="record">The Record</a>
+    </nav>
+
+    <div class="header-tools">
+      <span class="reel-now" data-reel-now aria-hidden="true">REEL 01 / 07</span>
+      <button class="score-btn" type="button" data-score aria-pressed="false" aria-label="Play the original score">
+        <span class="score-btn__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span data-score-label>Score</span>
+      </button>
+      <a class="header-link" href="https://github.com/rpmred/Symbiotic" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      <button class="menu-btn" type="button" data-menu-open aria-expanded="false" aria-controls="menu-panel">
+        <span class="menu-btn__lines" aria-hidden="true"><i></i><i></i></span>
+        <span>Reels</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="menu-panel" id="menu-panel" data-menu-panel hidden>
+    <div class="menu-panel__head">
+      <span class="brand__name">SYMBIOTIC</span>
+      <button class="menu-panel__close" type="button" data-menu-close>Close <span aria-hidden="true">×</span></button>
+    </div>
+    <nav class="menu-panel__nav" aria-label="Reels, mobile">
+      <a href="#overture"><span>01</span> Overture</a>
+      <a href="#theft"><span>02</span> The Theft</a>
+      <a href="#vow"><span>03</span> The Vow</a>
+      <a href="#architecture"><span>04</span> Architecture</a>
+      <a href="#cast"><span>05</span> The Cast</a>
+      <a href="#record"><span>06</span> The Record</a>
+      <a href="#invitation"><span>07</span> The Invitation</a>
+    </nav>
+    <div class="menu-panel__foot">
+      <p>Your phone. Your Mac.<br><em>One brain.</em></p>
+      <a href="https://github.com/rpmred/Symbiotic" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </div>
+
+  <main id="main">
+
+    <!-- REEL 01 · OVERTURE -->
+    <section class="overture" id="overture" data-reel="1" data-reel-label="Overture" aria-labelledby="overture-title">
+      <div class="overture__halo" aria-hidden="true"></div>
+
+      <div class="rose" aria-hidden="true" data-parallax>
+        <figure class="lancet lancet--1">
+          <span class="lancet__roman">I</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 42h6l4-13 5 27 5-38 5 48 5-35 5 21 5-10h12"/>
+          </svg>
+          <figcaption>Voice</figcaption>
+        </figure>
+        <figure class="lancet lancet--2">
+          <span class="lancet__roman">II</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="21" y="10" width="38" height="60" rx="1"/>
+            <path d="M30 25h20M30 34h20M30 43h12M30 55h20"/>
+          </svg>
+          <figcaption>Memory</figcaption>
+        </figure>
+        <figure class="lancet lancet--3">
+          <span class="lancet__roman">III</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="22" width="62" height="36"/>
+            <path d="M9 13v9M22 13v9M35 13v9M48 13v9M61 13v9M9 58v9M22 58v9M35 58v9M48 58v9M61 58v9M22 22v36M48 22v36"/>
+            <path d="M26 42c4-7 8-10 14-10s10 3 14 10c-4 7-8 10-14 10s-10-3-14-10Z" stroke-width="1.8"/>
+          </svg>
+          <figcaption>Image</figcaption>
+        </figure>
+        <figure class="lancet lancet--4">
+          <span class="lancet__roman">IV</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 69V37a17 17 0 0 1 34 0v32"/>
+            <circle cx="40" cy="39" r="6"/>
+            <path d="M40 10v9M15 24l7 6M65 24l-7 6M9 45h7M64 45h7M16 58l6-4M64 58l-6-4"/>
+          </svg>
+          <figcaption>Host</figcaption>
+        </figure>
+        <figure class="lancet lancet--5">
+          <span class="lancet__roman">V</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="20" r="4"/><circle cx="62" cy="18" r="4"/><circle cx="40" cy="41" r="5"/><circle cx="18" cy="62" r="4"/><circle cx="62" cy="62" r="4"/>
+            <path d="M22 23l13 14M58 21L45 37M37 45L22 59M43 45l15 14M18 24v34M62 22v36"/>
+          </svg>
+          <figcaption>Mesh</figcaption>
+        </figure>
+        <figure class="lancet lancet--6">
+          <span class="lancet__roman">VI</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 40c10-14 21-21 32-21s22 7 32 21c-10 14-21 21-32 21S18 54 8 40Z"/>
+            <circle cx="40" cy="40" r="9"/>
+            <circle cx="40" cy="40" r="2.8" fill="currentColor"/>
+          </svg>
+          <figcaption>Judgment</figcaption>
+        </figure>
+        <figure class="lancet lancet--7">
+          <span class="lancet__roman">VII</span>
+          <svg class="lancet__glyph" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10h38v60l-6-4-6 4-7-4-7 4-6-4-6 4V10Z"/>
+            <path d="M30 25h20M30 34h20M30 43h11"/>
+            <circle cx="52" cy="55" r="7" stroke-width="1.8"/>
+            <path d="M48 55l3 3 5-6" stroke-width="1.8"/>
+          </svg>
+          <figcaption>Receipt</figcaption>
+        </figure>
+        <div class="rose__sweep"></div>
+      </div>
+
+      <div class="overture__inner">
+        <p class="eyebrow eyebrow--light overture__eyebrow">Reel 01 <span aria-hidden="true">·</span> Overture <span aria-hidden="true">·</span> A Symbiotic picture</p>
+        <h1 class="overture__title" id="overture-title">
+          <span class="overture__line" style="--i:0">In the beginning</span>
+          <span class="overture__line" style="--i:1">was the <em>Word.</em></span>
+          <span class="overture__line overture__line--turn" style="--i:2">Then the Word was <span class="crossed">rented<i aria-hidden="true"></i></span></span>
+        </h1>
+        <p class="overture__sub">A rite for taking intelligence home.</p>
+      </div>
+
+      <div class="overture__foot">
+        <p class="overture__slug">In seven reels <span aria-hidden="true">·</span> MMXXVI <span aria-hidden="true">·</span> Your phone. Your Mac. One brain.</p>
+        <a class="scroll-cue" href="#title-card"><span>Enter the film</span><span class="scroll-cue__line" aria-hidden="true"></span></a>
+      </div>
+    </section>
+
+    <!-- MAIN TITLE -->
+    <section class="title-card" id="title-card" aria-labelledby="film-title">
+      <div class="checker-strip checker-strip--top" aria-hidden="true"></div>
+      <div class="title-card__inner">
+        <p class="eyebrow eyebrow--light">A Symbiotic picture <span aria-hidden="true">·</span> in seven reels</p>
+        <h2 class="film-title" id="film-title" aria-label="Symbiotic">
+          <span aria-hidden="true">S</span><span aria-hidden="true">Y</span><span aria-hidden="true">M</span><span aria-hidden="true">B</span><span aria-hidden="true">I</span><span class="film-title__accent" aria-hidden="true">O</span><span aria-hidden="true">T</span><span aria-hidden="true">I</span><span aria-hidden="true">C</span>
+        </h2>
+        <div class="title-card__credits">
+          <div><span class="credit-role">Starring</span><strong>Your phone.</strong></div>
+          <div><span class="credit-role">Also starring</span><strong>Your Mac.</strong></div>
+          <div><span class="credit-role">And introducing</span><strong>One brain.</strong></div>
+        </div>
+        <p class="title-card__fine">A local-first AI mesh <span aria-hidden="true">·</span> shot entirely on the hardware you already own</p>
+      </div>
+      <div class="checker-strip checker-strip--bottom" aria-hidden="true"></div>
+    </section>
+
+    <!-- REEL 02 · THE THEFT -->
+    <section class="theft section" id="theft" data-reel="2" data-reel-label="The Theft" aria-labelledby="theft-title">
+      <div class="wrap">
+        <header class="section-head" data-reveal>
+          <p class="eyebrow"><span class="reel-chip">Reel 02</span> The Theft</p>
+          <div class="section-head__row">
+            <h2 class="display" id="theft-title">The cloud<br>took the <span class="txt-vermilion">altar.</span></h2>
+            <p class="section-head__aside">It did not break in.<br><em>It sent an invoice.</em></p>
+          </div>
+        </header>
+
+        <div class="theft__manifesto">
+          <p class="manifesto__lead" data-reveal>In the beginning was the Word. <span class="txt-vermilion">Then the Word was rented.</span></p>
+          <div class="manifesto__copy" data-reveal style="--delay:.12s">
+            <p>The most intimate parts of your life — the note you dictate, the page you are researching, the face you would animate, the cut you are editing — are now processed in buildings you will never enter, by a priesthood you will never meet, on terms you did not write.</p>
+            <p class="manifesto__punch">It feels like grace. It is a lease.</p>
+            <p>Symbiotic is not a plea for better privacy settings. It is a heist: take the intelligence back into the house, and leave the meter outside.</p>
+          </div>
+        </div>
+
+        <div class="evidence" aria-label="Four things the cloud keeps">
+          <article class="evidence__card evidence__card--voice" data-reveal>
+            <div class="evidence__top"><span>Exhibit A</span><span>Voice</span></div>
+            <div class="evidence__art evidence__art--wave" aria-hidden="true">
+              <svg viewBox="0 0 520 150" preserveAspectRatio="none">
+                <g stroke="currentColor" stroke-width="3.2" stroke-linecap="round">
+                  <line x1="12" y1="62" x2="12" y2="88"/><line x1="28" y1="48" x2="28" y2="102"/><line x1="44" y1="68" x2="44" y2="82"/><line x1="60" y1="30" x2="60" y2="120"/><line x1="76" y1="54" x2="76" y2="96"/><line x1="92" y1="18" x2="92" y2="132"/><line x1="108" y1="44" x2="108" y2="106"/><line x1="124" y1="8" x2="124" y2="142"/><line x1="140" y1="36" x2="140" y2="114"/><line x1="156" y1="58" x2="156" y2="92"/><line x1="172" y1="24" x2="172" y2="126"/><line x1="188" y1="50" x2="188" y2="100"/><line x1="204" y1="14" x2="204" y2="136"/><line x1="220" y1="40" x2="220" y2="110"/><line x1="236" y1="66" x2="236" y2="84"/><line x1="252" y1="28" x2="252" y2="122"/><line x1="268" y1="46" x2="268" y2="104"/><line x1="284" y1="20" x2="284" y2="130"/><line x1="300" y1="60" x2="300" y2="90"/><line x1="316" y1="34" x2="316" y2="116"/><line x1="332" y1="12" x2="332" y2="138"/><line x1="348" y1="48" x2="348" y2="102"/><line x1="364" y1="70" x2="364" y2="80"/><line x1="380" y1="26" x2="380" y2="124"/><line x1="396" y1="56" x2="396" y2="94"/><line x1="412" y1="38" x2="412" y2="112"/><line x1="428" y1="16" x2="428" y2="134"/><line x1="444" y1="52" x2="444" y2="98"/><line x1="460" y1="32" x2="460" y2="118"/><line x1="476" y1="64" x2="476" y2="86"/><line x1="492" y1="44" x2="492" y2="106"/><line x1="508" y1="58" x2="508" y2="92"/>
+                </g>
+              </svg>
+              <span class="art-tag art-tag--dark">mic on <span aria-hidden="true">→</span> someone else's server</span>
+            </div>
+            <div class="evidence__body">
+              <h3>Your voice leaves the room to be understood.</h3>
+              <p>Every dictation becomes a transcript on someone else's altar — in a building you will never enter.</p>
+            </div>
+            <span class="evidence__stamp">Rented back by the minute</span>
+          </article>
+
+          <article class="evidence__card evidence__card--memory" data-reveal style="--delay:.08s">
+            <div class="evidence__top"><span>Exhibit B</span><span>Memory</span></div>
+            <div class="evidence__art evidence__art--pages" aria-hidden="true">
+              <div class="sheet sheet--back"></div>
+              <div class="sheet sheet--mid"></div>
+              <div class="sheet sheet--front">
+                <span class="sheet__meta">INDEXED ELSEWHERE</span>
+                <i class="sheet__line"></i><i class="sheet__line"></i><i class="sheet__line sheet__line--short"></i>
+                <i class="sheet__redact"></i>
+                <i class="sheet__line"></i><i class="sheet__line sheet__line--short"></i>
+              </div>
+            </div>
+            <div class="evidence__body">
+              <h3>Your documents are indexed in a house you do not own.</h3>
+              <p>Search works beautifully — until the subscription, or the network, does not.</p>
+            </div>
+            <span class="evidence__stamp">Recall on lease</span>
+          </article>
+
+          <article class="evidence__card evidence__card--image" data-reveal style="--delay:.08s">
+            <div class="evidence__top"><span>Exhibit C</span><span>Image</span></div>
+            <div class="evidence__art evidence__art--film" aria-hidden="true">
+              <div class="filmstrip">
+                <div class="filmstrip__holes"></div>
+                <div class="filmstrip__frames">
+                  <div class="filmstrip__frame filmstrip__frame--a"><span></span></div>
+                  <div class="filmstrip__frame filmstrip__frame--b"><span></span></div>
+                  <div class="filmstrip__frame filmstrip__frame--c"><span></span></div>
+                  <div class="filmstrip__frame filmstrip__frame--d"><span></span></div>
+                </div>
+                <div class="filmstrip__holes"></div>
+              </div>
+            </div>
+            <div class="evidence__body">
+              <h3>Your footage is rendered at a daily rate.</h3>
+              <p>Generation, avatars and scene cuts wait behind a server you cannot see.</p>
+            </div>
+            <span class="evidence__stamp">Metered creation</span>
+          </article>
+
+          <article class="evidence__card evidence__card--judgment" data-reveal>
+            <div class="evidence__top"><span>Exhibit D</span><span>Judgment</span></div>
+            <div class="evidence__art evidence__art--chess" aria-hidden="true">
+              <div class="chessboard"><i class="chessboard__hot"></i><span class="pawn"></span></div>
+              <span class="art-tag art-tag--ink">the house chooses the answer</span>
+            </div>
+            <div class="evidence__body">
+              <h3>The model that answers is chosen by someone else.</h3>
+              <p>It can change overnight, refuse without appeal, or remember what you asked.</p>
+            </div>
+            <span class="evidence__stamp">Borrowed agency</span>
+          </article>
+        </div>
+
+        <figure class="theft__quote" data-reveal>
+          <blockquote>“Convenience was the tithe.<br><em>The offering was everything else.</em>”</blockquote>
+        </figure>
+
+        <div class="old-rite" data-reveal>
+          <span class="old-rite__label">The old rite</span>
+          <ol>
+            <li>You speak.</li>
+            <li>They listen.</li>
+            <li>You wait.</li>
+            <li>You pay.</li>
+            <li>You are answered.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- REEL 03 · THE VOW -->
+    <section class="vow section" id="vow" data-reel="3" data-reel-label="The Vow" aria-labelledby="vow-title">
+      <div class="vow__rays" aria-hidden="true"></div>
+      <div class="wrap vow__grid">
+        <div class="vow__sticky" data-reveal>
+          <p class="eyebrow eyebrow--light"><span class="reel-chip">Reel 03</span> The Vow</p>
+          <h2 class="display display--light" id="vow-title">One brain.<br><em>Many rooms.</em></h2>
+          <p class="vow__lede">We do not need a larger cloud. We need a smaller distance between you and the Word.</p>
+          <p class="vow__margin">Five articles.<br>No fine print.</p>
+        </div>
+
+        <ol class="creed">
+          <li data-reveal>
+            <span class="creed__num">I</span>
+            <div>
+              <h3>Your words should not need a visa to be understood.</h3>
+              <p>Speech stays on the phone by default. When the network is gone, the mesh still answers; no request climbs out of the house to be heard.</p>
+            </div>
+          </li>
+          <li data-reveal>
+            <span class="creed__num">II</span>
+            <div>
+              <h3>Your documents should outlive your subscription.</h3>
+              <p>A local notebook, local search, local answers. No remote account is assumed, and no server is presumed to be running on the laptop.</p>
+            </div>
+          </li>
+          <li data-reveal>
+            <span class="creed__num">III</span>
+            <div>
+              <h3>Your Mac should be a chapel, not a landlord.</h3>
+              <p>It may help with one stage you explicitly allow — authenticated, scoped to a permitted artifact, and never a silent fallback to a public cloud.</p>
+            </div>
+          </li>
+          <li data-reveal>
+            <span class="creed__num">IV</span>
+            <div>
+              <h3>Every answer should carry a receipt.</h3>
+              <p>Model digest, actual backend, placement reason, timings and privacy scope. Digests and durations, never your prompts or media.</p>
+            </div>
+          </li>
+          <li data-reveal>
+            <span class="creed__num">V</span>
+            <div>
+              <h3>The model may propose. Only you commit.</h3>
+              <p>AI edits arrive as an EditProposal against a pinned revision. If the page moved, the proposal waits as a conflict; it never overwrites your newer text.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+      <div class="wrap vow__foot" data-reveal>
+        <p>“This is the vow. The rest is engineering.”</p>
+      </div>
+    </section>
+
+    <!-- REEL 04 · THE ARCHITECTURE -->
+    <section class="architecture section" id="architecture" data-reel="4" data-reel-label="Architecture" aria-labelledby="architecture-title">
+      <div class="blueprint-grid" aria-hidden="true"></div>
+      <div class="wrap">
+        <header class="section-head section-head--light" data-reveal>
+          <p class="eyebrow eyebrow--light"><span class="reel-chip">Reel 04</span> The Architecture</p>
+          <div class="section-head__row">
+            <h2 class="display display--light" id="architecture-title">One execution<br><span class="outline-text">owner.</span></h2>
+            <p class="section-head__aside section-head__aside--light">No caller loads a model.<br><em>No adapter admits its own work.</em></p>
+          </div>
+          <p class="arch__lede">One host admits, journals, leases and recovers every request — typed or live, fresh or retried, on the phone or permitted to the Mac. The architecture is not a diagram of boxes. It is a chain of custody.</p>
+        </header>
+
+        <div class="pillars" data-reveal>
+          <div class="pillar"><b>24</b><span>Gradle modules</span></div>
+          <div class="pillar"><b>8</b><span>Typed operations</span></div>
+          <div class="pillar"><b>1</b><span>Execution host</span></div>
+          <div class="pillar"><b>0</b><span>Cloud required</span></div>
+        </div>
+
+        <div class="system" data-system data-reveal>
+          <div class="system__flow" role="tablist" aria-orientation="vertical" aria-label="Architecture layers">
+            <button class="node is-active" id="node-callers" type="button" role="tab" aria-selected="true" aria-controls="panel-callers" tabindex="0" data-node="callers">
+              <span class="node__num">01</span>
+              <span class="node__body"><span class="node__name">Callers</span><span class="node__role">Agents · Editor · Voice · Notebook</span></span>
+              <span class="node__mod">app</span>
+            </button>
+            <button class="node" id="node-meshclient" type="button" role="tab" aria-selected="false" aria-controls="panel-meshclient" tabindex="-1" data-node="meshclient">
+              <span class="node__num">02</span>
+              <span class="node__body"><span class="node__name">MeshClient</span><span class="node__role">submit() · openSession()</span></span>
+              <span class="node__mod">core:contracts</span>
+            </button>
+            <button class="node" id="node-artifacts" type="button" role="tab" aria-selected="false" aria-controls="panel-artifacts" tabindex="-1" data-node="artifacts">
+              <span class="node__num">03</span>
+              <span class="node__body"><span class="node__name">ArtifactStore</span><span class="node__role">digests · privacy scopes · retention</span></span>
+              <span class="node__mod">core:host</span>
+            </button>
+            <button class="node" id="node-host" type="button" role="tab" aria-selected="false" aria-controls="panel-host" tabindex="-1" data-node="host">
+              <span class="node__num">04</span>
+              <span class="node__body"><span class="node__name">InferenceHost</span><span class="node__role">admission · journal · slots · residency</span></span>
+              <span class="node__mod">core:host</span>
+            </button>
+            <button class="node" id="node-plugins" type="button" role="tab" aria-selected="false" aria-controls="panel-plugins" tabindex="-1" data-node="plugins">
+              <span class="node__num">05</span>
+              <span class="node__body"><span class="node__name">RuntimePlugins</span><span class="node__role">LiteRT-LM · llama.cpp · Xybrid · services</span></span>
+              <span class="node__mod">core:spi</span>
+            </button>
+            <button class="node" id="node-receipts" type="button" role="tab" aria-selected="false" aria-controls="panel-receipts" tabindex="-1" data-node="receipts">
+              <span class="node__num">06</span>
+              <span class="node__body"><span class="node__name">Receipt → ProposalBridge</span><span class="node__role">provenance · structured edit proposal</span></span>
+              <span class="node__mod">core:workflow</span>
+            </button>
+            <button class="node" id="node-project" type="button" role="tab" aria-selected="false" aria-controls="panel-project" tabindex="-1" data-node="project">
+              <span class="node__num">07</span>
+              <span class="node__body"><span class="node__name">ProjectStore</span><span class="node__role">revisions · conflicts · undo and redo</span></span>
+              <span class="node__mod">core:domain</span>
+            </button>
+            <button class="node" id="node-media3" type="button" role="tab" aria-selected="false" aria-controls="panel-media3" tabindex="-1" data-node="media3">
+              <span class="node__num">08</span>
+              <span class="node__body"><span class="node__name">Cutting Room</span><span class="node__role">CompositionCompiler → Media3</span></span>
+              <span class="node__mod">engine:media3</span>
+            </button>
+          </div>
+
+          <aside class="system__detail" data-panel-wrap>
+            <article class="system__panel" id="panel-callers" role="tabpanel" aria-labelledby="node-callers" data-panel="callers">
+              <p class="panel__kicker">Case file 01 · Callers</p>
+              <h3>Start with intent, not model handles.</h3>
+              <p>Agents, Studio, voice, notebook and companion all speak to the same typed client. They choose a workflow and ask for approval. They never open a model file or call a vendor SDK.</p>
+              <ul class="panel__owns">
+                <li>Choosing the workflow and assembling context.</li>
+                <li>Putting AI edits in front of you before they touch the project.</li>
+                <li>Keeping tool permissions in the calling application.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Loading weights, holding native handles, or retrying behind the host's back.</p>
+              <p class="panel__module">app · core:workflow · feature:notebook · feature:companion</p>
+            </article>
+
+            <article class="system__panel" id="panel-meshclient" role="tabpanel" aria-labelledby="node-meshclient" data-panel="meshclient" hidden>
+              <p class="panel__kicker">Case file 02 · MeshClient</p>
+              <h3>One door, typed on both sides.</h3>
+              <p><code>submit()</code> takes a typed Operation, an input, and RequestOptions: caller, idempotency key, deadline, priority, allowed locations, privacy scope and an optional model pin. <code>openSession()</code> gives live audio and video the same authority.</p>
+              <ul class="panel__owns">
+                <li>Eight operations, from <code>text.generate/1</code> to <code>video.generate/1</code>.</li>
+                <li>One admission answer: accepted, overloaded or rejected with a typed reason.</li>
+                <li>Ephemeral delta streams that never hit disk; durable milestones that do.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Native handles, private file paths, vendor SDK types and project schemas.</p>
+              <p class="panel__module">core:contracts</p>
+            </article>
+
+            <article class="system__panel" id="panel-artifacts" role="tabpanel" aria-labelledby="node-artifacts" data-panel="artifacts" hidden>
+              <p class="panel__kicker">Case file 03 · ArtifactStore</p>
+              <h3>Large things travel by reference.</h3>
+              <p>Payloads are content-addressed by SHA-256. Every derived artifact inherits the strictest privacy scope of its parents. <code>DEVICE_ONLY</code> taints its descendants; nothing downstream can loosen the vow.</p>
+              <ul class="panel__owns">
+                <li>Verified handles: an altered ArtifactRef is refused, not trusted.</li>
+                <li>Scoped reads, reference-counted retention and reclamation.</li>
+                <li>Byte quotas for inline payloads and pending work.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Unknown or altered handles, and large media smuggled inline through the queue.</p>
+              <p class="panel__module">core:host · core:contracts</p>
+            </article>
+
+            <article class="system__panel" id="panel-host" role="tabpanel" aria-labelledby="node-host" data-panel="host" hidden>
+              <p class="panel__kicker">Case file 04 · InferenceHost</p>
+              <h3>The only thing that says yes.</h3>
+              <p>Admission checks policy and limits without reserving accelerator memory. A SQLite journal records milestones for crash recovery; a resolver filters providers; the SlotArbiter and ResidencyManager grant compute and warm weights.</p>
+              <ul class="panel__owns">
+                <li>One policy for direct, pinned, live, retried and peer-handoff work.</li>
+                <li>Coalesced installs when the chosen model is missing.</li>
+                <li>Explicit failure, cancellation and overload — never a silent substitute.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Substituting another model for a pinned request, or holding memory for a job still in line.</p>
+              <p class="panel__module">core:host</p>
+            </article>
+
+            <article class="system__panel" id="panel-plugins" role="tabpanel" aria-labelledby="node-plugins" data-panel="plugins" hidden>
+              <p class="panel__kicker">Case file 05 · RuntimePlugins</p>
+              <h3>Engines stay behind the veil.</h3>
+              <p>Each plugin probes, loads, executes or streams, cancels and unloads — then reports the backend it actually used. LiteRT-LM runs behind a bound <code>:inference</code> worker; llama.cpp runs natively; Xybrid, system speech, scene detection and configured services fill the rest of the cast.</p>
+              <ul class="panel__owns">
+                <li>Isolated sessions and an explicit cancellation disposition.</li>
+                <li>An honest account of the actual backend, not the requested one.</li>
+                <li>A block when an engine or weight set is not really there.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Admitting work, keeping hidden cross-session state, or transmitting inputs on its own.</p>
+              <p class="panel__module">core:spi · runtime:* · adapter:* · core:providers</p>
+            </article>
+
+            <article class="system__panel" id="panel-receipts" role="tabpanel" aria-labelledby="node-receipts" data-panel="receipts" hidden>
+              <p class="panel__kicker">Case file 06 · Receipt → ProposalBridge</p>
+              <h3>Nothing is anonymous. Nothing writes itself.</h3>
+              <p>A committed result carries a Receipt: job and operation, plugin and model digest, location, actual backend, timings, input and output digests. ProposalBridge wraps validated structured output and its receipt into an EditProposal.</p>
+              <ul class="panel__owns">
+                <li>Provenance that contains no prompts and no media.</li>
+                <li>A reviewable bridge from model output to a proposed edit.</li>
+                <li>Replay-safe job identity for everything that follows.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Writing to the project directly, or dressing an unvalidated answer as an edit.</p>
+              <p class="panel__module">core:contracts · core:workflow</p>
+            </article>
+
+            <article class="system__panel" id="panel-project" role="tabpanel" aria-labelledby="node-project" data-panel="project" hidden>
+              <p class="panel__kicker">Case file 07 · ProjectStore</p>
+              <h3>The only write authority.</h3>
+              <p>An edit names its project, beat, base revision and base beat digest. If they still match, acceptance is one atomic undo step keyed to <code>receipt.jobId</code>. If you edited in the meantime, the proposal waits as a conflict.</p>
+              <ul class="panel__owns">
+                <li>Revisions, undo and redo, and divergent histories.</li>
+                <li>Idempotent acceptance, so replay cannot apply twice.</li>
+                <li>Parking stale proposals instead of overwriting newer text.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Stale overwrites and writes that cannot name their base revision.</p>
+              <p class="panel__module">core:domain</p>
+            </article>
+
+            <article class="system__panel" id="panel-media3" role="tabpanel" aria-labelledby="node-media3" data-panel="media3" hidden>
+              <p class="panel__kicker">Case file 08 · Cutting Room</p>
+              <h3>One composition. Preview and export agree.</h3>
+              <p>CompositionCompiler emits a pure specification. Media3CompositionBuilder turns it into a shared render description for both preview and export, including picture-in-picture and a music bed.</p>
+              <ul class="panel__owns">
+                <li>Beats, role-based media references and cutaways.</li>
+                <li>A pure spec that is testable without a screen.</li>
+                <li>Media3 preview and export engines fed by the same description.</li>
+              </ul>
+              <p class="panel__refuses"><span>Refuses</span>Separate meanings for what you preview and what you ship.</p>
+              <p class="panel__module">core:domain · engine:media3</p>
+            </article>
+          </aside>
+        </div>
+
+        <div class="job" data-reveal>
+          <header class="job__head">
+            <div>
+              <p class="eyebrow eyebrow--light">Preview · A voice note rewrites a beat</p>
+              <h3>Anatomy of one job.</h3>
+            </div>
+            <p>Six movements from sound to committed text. A crash between any two of them resumes without doing the work twice.</p>
+          </header>
+          <ol class="job__strip">
+            <li class="job__step">
+              <span class="job__no">01</span>
+              <span class="state">Artifact</span>
+              <h4>Pin the note</h4>
+              <p>The caller stores a recorded voice note in the ArtifactStore with scope <code>DEVICE_ONLY</code> and captures the beat's revision and digest.</p>
+              <code>ArtifactRef(privacyScope = DEVICE_ONLY)</code>
+            </li>
+            <li class="job__step">
+              <span class="job__no">02</span>
+              <span class="state state--gilt">Accepted</span>
+              <h4>Submit transcription</h4>
+              <p>A typed job gets a deterministic key: <code>hash(workflowId, "transcribe", audioDigest)</code>. The host admits it within pending limits; no accelerator memory is held while it waits.</p>
+              <code>ACCEPTED → WAITING_INSTALL → READY</code>
+            </li>
+            <li class="job__step">
+              <span class="job__no">03</span>
+              <span class="state">Resolve</span>
+              <h4>Choose a provider</h4>
+              <p>The resolver filters by operation, privacy scope, verified bundle, device probe and slot availability. Missing weights become one shared installation task.</p>
+              <code>ProviderResolver</code>
+            </li>
+            <li class="job__step">
+              <span class="job__no">04</span>
+              <span class="state state--vermilion">Running</span>
+              <h4>Lease and run</h4>
+              <p>The host grants a compute slot and a residency lease. The plugin returns a transcript artifact; it automatically inherits <code>DEVICE_ONLY</code>.</p>
+              <code>RESERVED → RUNNING</code>
+            </li>
+            <li class="job__step">
+              <span class="job__no">05</span>
+              <span class="state">Proposed</span>
+              <h4>Rewrite as a schema</h4>
+              <p>A second job receives the transcript and current script, emits structured JSON, validates it, and pairs it with the generation receipt as an EditProposal.</p>
+              <code>ProposalBridge</code>
+            </li>
+            <li class="job__step">
+              <span class="job__no">06</span>
+              <span class="state state--gilt">Committed</span>
+              <h4>Check, then accept</h4>
+              <p>ProjectStore verifies the base revision and digest. Accepting creates one undo step; a changed beat becomes a conflict. After process death, <code>receipt.jobId</code> makes replay idempotent.</p>
+              <code>receipt.jobId · one undo step</code>
+            </li>
+          </ol>
+        </div>
+
+        <div class="screenplay" data-reveal>
+          <div class="screenplay__slug">Int. the mesh — night</div>
+          <pre><code>A voice note arrives as an ArtifactRef.
+Its privacyScope is DEVICE_ONLY. It will not leave.
+
+<span class="code-k">val</span> admission = host.submit(
+    Transcribe,
+    TranscribeInput(audio = note, languageHint = <span class="code-s">"en"</span>),
+    RequestOptions(
+        callerId = <span class="code-s">"studio"</span>,
+        idempotencyKey = hash(workflowId, <span class="code-s">"transcribe"</span>, note.digest),
+        allowedLocations = listOf(ExecutionLocation.ON_DEVICE),
+        inlineScope = PrivacyScope.DEVICE_ONLY,
+    ),
+)</code></pre>
+          <p class="screenplay__note">The shape of a real submission. Durable jobs journal milestones; live sessions borrow the same slot arbiter without writing a packet to disk.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- REEL 05 · THE CAST -->
+    <section class="cast section" id="cast" data-reel="5" data-reel-label="The Cast" aria-labelledby="cast-title">
+      <div class="wrap">
+        <header class="section-head" data-reveal>
+          <p class="eyebrow"><span class="reel-chip">Reel 05</span> The Cast</p>
+          <div class="section-head__row">
+            <h2 class="display" id="cast-title">The <span class="txt-lapis">cast.</span></h2>
+            <p class="section-head__aside">Top-to-bottom billing for a working company.<br><em>Every name is a module you can open.</em></p>
+          </div>
+        </header>
+
+        <div class="cast-grid">
+          <article class="cast-card cast-card--lapis cast-card--seven" data-reveal>
+            <div class="cast-card__top"><span>01 / Above the title</span><span>24 modules</span></div>
+            <h3>The High Altar</h3>
+            <p class="cast-card__module">core:host</p>
+            <p class="cast-card__role">The one execution owner. It admits, journals, resolves, leases and recovers every job.</p>
+            <ul class="cast-card__credits">
+              <li>InferenceHost</li><li>SqlJobJournal</li><li>ProviderResolver</li><li>SlotArbiter</li><li>ResidencyManager</li><li>ManagedBundleInstaller</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--vermilion cast-card--five" data-reveal style="--delay:.08s">
+            <div class="cast-card__top"><span>02 / With</span><span>8 operations</span></div>
+            <h3>The Scriptures</h3>
+            <p class="cast-card__module">core:contracts · core:spi</p>
+            <p class="cast-card__role">The typed vocabulary every other module speaks — and the plugin contract that keeps engines behind the veil.</p>
+            <ul class="cast-card__credits">
+              <li>Operation&lt;I, D, O&gt;</li><li>MeshClient</li><li>ArtifactRef</li><li>Receipt</li><li>RuntimePlugin</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--celadon cast-card--four" data-reveal>
+            <div class="cast-card__top"><span>03 / Introducing</span><span>4 engines</span></div>
+            <h3>The Engines</h3>
+            <p class="cast-card__module">runtime:* · adapter:xybrid</p>
+            <p class="cast-card__role">Two text engines, one scene model and native speech. LiteRT-LM hosts Qwen3 0.6B in a bound <code>:inference</code> worker; llama.cpp runs Qwen2.5 0.5B as the first starter; MobileNetV3 finds cuts; Xybrid handles speech on device.</p>
+            <ul class="cast-card__credits">
+              <li>LiteRT-LM</li><li>llama.cpp</li><li>Scene model</li><li>Xybrid</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--ink cast-card--eight" data-reveal style="--delay:.08s">
+            <div class="cast-card__top"><span>04 / Also starring</span><span>8 service integrations</span></div>
+            <h3>The Congregation</h3>
+            <p class="cast-card__module">core:providers · adapter:* · core:registry</p>
+            <p class="cast-card__role">Eight upstream projects, welcomed as typed plugins rather than dependencies: Voicebox, Open Notebook, ComfyUI, AIRI, Xybrid, Sophon-Realtime, LocAvatar and StreamingSwap. When an engine or weight set is absent, the plugin says so instead of pretending — LocAvatar's WebRTC transport and StreamingSwap's unpublished weights are blocked explicitly in this build.</p>
+            <ul class="cast-card__credits">
+              <li>Voicebox</li><li>Open Notebook</li><li>ComfyUI</li><li>AIRI</li><li>Xybrid</li><li>Sophon</li><li>LocAvatar</li><li>StreamingSwap</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--gilt cast-card--five" data-reveal>
+            <div class="cast-card__top"><span>05 / Story</span><span>Resumable</span></div>
+            <h3>The Liturgy</h3>
+            <p class="cast-card__module">core:workflow</p>
+            <p class="cast-card__role">Resumable multi-step work with a screenplay's memory. BeatWorkflows compose jobs over artifacts; ProposalBridge turns validated JSON and a receipt into a reviewable edit; WorkflowLedger lets work resume after death.</p>
+            <ul class="cast-card__credits">
+              <li>BeatWorkflows</li><li>ProposalBridge</li><li>WorkflowLedger</li><li>WorkflowRunner</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--paper cast-card--seven" data-reveal style="--delay:.08s">
+            <div class="cast-card__top"><span>06 / Picture and sound</span><span>Preview = export</span></div>
+            <h3>The Cutting Room</h3>
+            <p class="cast-card__module">engine:media3 · core:domain</p>
+            <p class="cast-card__role">Beats, proposals, undo and redo — then picture and sound. CompositionCompiler produces a pure spec; Media3 preview and export share it, with picture-in-picture and a music bed in the cut.</p>
+            <ul class="cast-card__credits">
+              <li>ProjectStore</li><li>CompositionCompiler</li><li>Media3PreviewEngine</li><li>Media3ExportEngine</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--gilt cast-card--four" data-reveal>
+            <div class="cast-card__top"><span>07 / Special appearance</span><span>mTLS</span></div>
+            <h3>The Confessional</h3>
+            <p class="cast-card__module">core:peer · tools:mac-peer</p>
+            <p class="cast-card__role">A chapel, not a landlord. A pairing code, mutually authenticated TLS and an encrypted channel. The Mac runs one permitted stage and returns a receipt; a timeout never authorizes a public cloud fallback.</p>
+            <ul class="cast-card__credits">
+              <li>PairedPeer</li><li>PeerIdentity</li><li>PeerProtocol</li><li>symbiotic-mac-peer</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--lapis cast-card--four" data-reveal style="--delay:.08s">
+            <div class="cast-card__top"><span>08 / In residence</span><span>Local</span></div>
+            <h3>The Library &amp; The Table</h3>
+            <p class="cast-card__module">feature:notebook · feature:companion</p>
+            <p class="cast-card__role">Memory and conversation, kept locally. Notebook stores and searches your own documents through the host; CompanionChat keeps persistent, interruptible sessions over the same client.</p>
+            <ul class="cast-card__credits">
+              <li>Notebook</li><li>NotebookStore</li><li>CompanionChat</li><li>CompanionStore</li>
+            </ul>
+          </article>
+
+          <article class="cast-card cast-card--vermilion cast-card--four" data-reveal style="--delay:.16s">
+            <div class="cast-card__top"><span>09 / The house itself</span><span>Android</span></div>
+            <h3>The House</h3>
+            <p class="cast-card__module">app</p>
+            <p class="cast-card__role">The part you actually touch. Compose UI for the Mesh, Studio and On-device inference; background provisioning; evidence logs; the Android lifecycle glue that starts the host and resumes unfinished work.</p>
+            <ul class="cast-card__credits">
+              <li>SymbioticContainer</li><li>ProvisionWorker</li><li>InferenceScreen</li><li>StudioScreen</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="players" data-reveal>
+          <header class="players__head">
+            <div>
+              <p class="eyebrow eyebrow--ink">Dramatis personae</p>
+              <h3>What actually runs.</h3>
+            </div>
+            <p>Pinned, reviewed bundles only. A file extension never makes a model runnable; a successful device probe does.</p>
+          </header>
+          <div class="tickets">
+            <article class="ticket ticket--a">
+              <div class="ticket__head"><span>Engine A</span><span>LiteRT-LM</span></div>
+              <h4>Qwen3 0.6B</h4>
+              <dl>
+                <div><dt>Bundle</dt><dd>613.7 MB</dd></div>
+                <div><dt>Weights</dt><dd>dynamic int8</dd></div>
+                <div><dt>Context</dt><dd>4,096 tokens</dd></div>
+                <div><dt>Footprint</dt><dd>~2.6 GB reported CPU</dd></div>
+              </dl>
+              <p>Runs behind a bound <code>:inference</code> worker, so a wedged native engine can be reaped without taking the editor down.</p>
+            </article>
+            <article class="ticket ticket--b">
+              <div class="ticket__head"><span>Engine B</span><span>llama.cpp</span></div>
+              <h4>Qwen2.5 0.5B Instruct</h4>
+              <dl>
+                <div><dt>Bundle</dt><dd>491.4 MB</dd></div>
+                <div><dt>Weights</dt><dd>Q4_K_M GGUF</dd></div>
+                <div><dt>Context</dt><dd>8,192 tokens</dd></div>
+                <div><dt>Footprint</dt><dd>~750 MB</dd></div>
+              </dl>
+              <p>The starter: smaller, so a clean installation begins here. Native C++ with grammar-constrained JSON and a real host-side test.</p>
+            </article>
+            <article class="ticket ticket--c">
+              <div class="ticket__head"><span>Scenes</span><span>LiteRT</span></div>
+              <h4>MobileNetV3-Small</h4>
+              <dl>
+                <div><dt>Bundle</dt><dd>4.1 MB</dd></div>
+                <div><dt>Job</dt><dd>frame embeddings</dd></div>
+                <div><dt>Fallback</dt><dd>brightness deltas</dd></div>
+              </dl>
+              <p>Describes frames so the host can find cuts. If the small vision model cannot run here, the simple comparison remains.</p>
+            </article>
+            <article class="ticket ticket--d">
+              <div class="ticket__head"><span>Speech</span><span>Xybrid + services</span></div>
+              <h4>Voice, both ways</h4>
+              <dl>
+                <div><dt>On device</dt><dd>Xybrid · system speech</dd></div>
+                <div><dt>On the LAN</dt><dd>Voicebox · Sophon</dd></div>
+                <div><dt>Policy</dt><dd>host-first, fall back local</dd></div>
+              </dl>
+              <p>Xybrid's SDK manages its own speech assets. Voicebox and Sophon-Realtime join only when configured, and a local substitute never claims their name.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- REEL 06 · THE RECORD -->
+    <section class="record section" id="record" data-reel="6" data-reel-label="The Record" aria-labelledby="record-title">
+      <div class="record__glow" aria-hidden="true"></div>
+      <div class="wrap">
+        <header class="section-head section-head--light" data-reveal>
+          <p class="eyebrow eyebrow--light"><span class="reel-chip">Reel 06</span> The Record</p>
+          <h2 class="display display--light" id="record-title">The fine print,<br><em class="display__serif">in plain sight.</em></h2>
+        </header>
+
+        <div class="record__claim" data-reveal>
+          <span class="stamp" aria-hidden="true">Untested on physical phones</span>
+          <blockquote>“The code now follows this design. It has not yet met that acceptance test.”</blockquote>
+          <p><cite>docs/ARCHITECTURE.md</cite> · 27 December 2026</p>
+        </div>
+
+        <div class="ledger" data-reveal>
+          <div class="ledger__col ledger__col--witnessed">
+            <h3>Witnessed in CI</h3>
+            <ul class="checks">
+              <li>JVM tests across the host, installer, workflows, notebook, companions and Mac pairing.</li>
+              <li>The real native llama.cpp plugin, plus an APK audit for colliding native libraries.</li>
+              <li>The full gate sequence on an Android 15 emulator with real models, a real model server and the pairing program.</li>
+              <li>Android 10 and 16 KB memory-page emulators for logic, interface and render tests.</li>
+              <li>Debug APK build, Android lint and Compose UI tests.</li>
+            </ul>
+            <p class="ledger__fine">An emulator says nothing about a phone's drivers, memory or heat. It never enters the table on the right.</p>
+          </div>
+          <div class="ledger__col ledger__col--gates">
+            <h3>The seven gates</h3>
+            <div class="table-scroll">
+              <table class="gates-table">
+                <caption class="sr-only">Seven acceptance gates and their status on two physical phones</caption>
+                <thead>
+                  <tr><th scope="col">Gate</th><th scope="col">Pixel 11 Pro XL</th><th scope="col">Xiaomi 15T Pro</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>1. One execution owner</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                  <tr><td>2. Provision on startup</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                  <tr><td>3. Run offline</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                  <tr><td>4. Switch models cleanly</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                  <tr><td>5. Resumable media workflow</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                  <tr><td>6. Integrations and pressure</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                  <tr><td>7. Privacy-scoped Mac offload</td><td><span class="status">untested</span></td><td><span class="status">untested</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="ledger__note">A gate passes only on a physical phone, with the installed application and real models. That is the standard we are holding ourselves to — and the first thing we will update when the phones have spoken.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- REEL 07 · THE INVITATION -->
+    <section class="invitation section" id="invitation" data-reel="7" data-reel-label="The Invitation" aria-labelledby="invitation-title">
+      <div class="invitation__rose" aria-hidden="true"></div>
+      <div class="invitation__glow" aria-hidden="true"></div>
+      <div class="wrap invitation__inner">
+        <p class="eyebrow eyebrow--light" data-reveal><span class="reel-chip">Reel 07</span> The Invitation</p>
+        <h2 class="invitation__title" id="invitation-title" data-reveal>Take back<br><em>the Word.</em></h2>
+        <p class="invitation__lede" data-reveal>Your phone is already an altar. Your Mac is already a chapel. Symbiotic puts one brain between them — and keeps the receipts.</p>
+        <div class="invitation__actions" data-reveal>
+          <button class="btn btn--gold" type="button" data-copy="./gradlew :app:assembleDebug" data-copy-label="Copied ✓">Copy build command</button>
+          <a class="btn btn--ghost" href="https://github.com/rpmred/Symbiotic" target="_blank" rel="noopener">View the source <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="terminal" data-reveal>
+          <div class="terminal__bar" aria-hidden="true"><i></i><i></i><i></i><span>symbiotic — on device</span></div>
+          <pre><code><span class="t-prompt">$</span> git clone https://github.com/rpmred/Symbiotic.git
+<span class="t-prompt">$</span> cd Symbiotic
+<span class="t-prompt">$</span> ./gradlew :app:assembleDebug   <span class="t-comment"># one APK. one host. no other checkout.</span>
+<span class="t-prompt">$</span> ./gradlew jvmTest              <span class="t-comment"># the host, the plugins, the ledger.</span></code></pre>
+        </div>
+        <p class="invitation__final" data-reveal>No cloud required. <span aria-hidden="true">·</span> Nothing between you and the Word.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap site-footer__inner">
+      <a class="brand brand--footer" href="#overture" aria-label="Symbiotic — back to the top">
+        <svg class="brand__mark" viewBox="0 0 36 36" aria-hidden="true">
+          <path d="M5 32V16a13 13 0 0 1 26 0v16" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M18 3v29M5 22h26M12 10.5v21.5M24 10.5v21.5" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".7"/>
+          <path d="M14 32v-9a4 4 0 0 1 8 0v9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        </svg>
+        <span class="brand__text"><span class="brand__name">SYMBIOTIC</span><span class="brand__sub">Your phone. Your Mac. One brain.</span></span>
+      </a>
+      <nav class="site-footer__nav" aria-label="Footer">
+        <a href="#architecture">Architecture</a>
+        <a href="#record">The Record</a>
+        <a href="https://github.com/rpmred/Symbiotic" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <p class="site-footer__fine">An independent open-source picture <span aria-hidden="true">·</span> MMXXVI <span aria-hidden="true">·</span> No third-party requests were made in the showing of this page.</p>
+    </div>
+  </footer>
+
+  <div class="sr-only" aria-live="polite" data-live></div>
+  <script src="assets/js/site.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <clipPath id="arch"><path d="M10 56V28a22 22 0 0 1 44 0v28Z"/></clipPath>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b0e11" stop-opacity="0"/><stop offset="1" stop-color="#0b0e11" stop-opacity=".72"/></linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="11" fill="#0b0e11"/>
+  <g clip-path="url(#arch)">
+    <rect x="10" y="4" width="11" height="52" fill="#93b9a4"/>
+    <rect x="21" y="4" width="11" height="52" fill="#e24a2a"/>
+    <rect x="32" y="4" width="11" height="52" fill="#d2a84b"/>
+    <rect x="43" y="4" width="11" height="52" fill="#315fc4"/>
+    <rect x="10" y="4" width="44" height="52" fill="url(#night)"/>
+    <path d="M26.5 10v46M37.5 10v46M10 34h44" stroke="#0b0e11" stroke-width="1.2" opacity=".65"/>
+  </g>
+  <path d="M10 56V28a22 22 0 0 1 44 0v28" fill="none" stroke="#d2a84b" stroke-width="2.6"/>
+  <path d="M24 57V36a8 8 0 0 1 16 0v21" fill="none" stroke="#f2ead9" stroke-width="2.2"/>
+</svg>
