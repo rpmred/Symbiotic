@@ -135,6 +135,7 @@ jobs:
           path: gates
 
   # The oldest supported Android, and the 16 KB memory pages of new phones. Neither run needs a model.
+  # The 16 KB image of Android 15 is unstable: its keyboard and once its system process crashed under the tests.
   compatibility:
     name: Logic and interface on ${{ matrix.name }}
     needs: android
@@ -145,7 +146,7 @@ jobs:
       matrix:
         include:
           - { name: Android 10, api: 29, target: google_apis }
-          - { name: 16 KB pages, api: 35, target: google_apis_ps16k }
+          - { name: 16 KB pages, api: 36, target: google_apis_ps16k }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
