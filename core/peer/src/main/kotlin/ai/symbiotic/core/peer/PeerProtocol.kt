@@ -30,6 +30,22 @@ internal sealed interface PeerMessage {
   data class Pair(val token: String, val deviceName: String) : PeerMessage
 
   @Serializable
+  @SerialName("pairing-status")
+  data object PairingStatus : PeerMessage
+
+  @Serializable
+  @SerialName("pairing-ready")
+  data class Ready(val name: String) : PeerMessage
+
+  @Serializable
+  @SerialName("pair-with-pin")
+  data class PairWithPin(val deviceName: String) : PeerMessage
+
+  @Serializable
+  @SerialName("jpake")
+  data class Round(val values: List<String>) : PeerMessage
+
+  @Serializable
   @SerialName("describe")
   data object Describe : PeerMessage
 
@@ -92,9 +108,9 @@ internal class PeerConnection(private val socket: Socket) : Closeable {
     output.flush()
   }
 
-  fun receive(): PeerMessage {
+  fun receive(limit: Int = MAX_MESSAGE): PeerMessage {
     val size = input.readInt()
-    if (size !in 1..MAX_MESSAGE) throw IOException("Implausible message size $size")
+    if (size !in 1..limit) throw IOException("Implausible message size $size")
     val bytes = ByteArray(size)
     input.readFully(bytes)
     return try {

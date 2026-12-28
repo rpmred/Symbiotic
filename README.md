@@ -120,7 +120,14 @@ llama-server -m model.gguf --port 8080
 tools/mac-peer/build/install/symbiotic-mac-peer/bin/symbiotic-mac-peer --model-file model.gguf --pair
 ```
 
-Enter the printed code under **Paired Mac** in the app. The connection is encrypted, and each side accepts only the other's certificate.
+1. Connect the phone and Mac to the same Wi-Fi. On Android, open **On-device inference** and tap the computer icon. Allow nearby devices if prompted.
+2. Select the Mac under **Hosts**. If it doesn't appear, tap **Can’t find your device?** and enter the IPv4 address and port shown on the Mac.
+3. Enter the four digits from the Mac panel and tap **Submit**. The code changes every five minutes and works once. After five failed attempts, choose **Pair a phone** on the Mac to start again.
+4. Prompts stay on the phone until you enable **Allow prompts on this Mac**. Use **Forget this Mac** to remove the phone's saved pairing. To revoke a phone on the Mac, open **Devices** and choose **Forget**.
+
+The Mac broadcasts its name and listening port on UDP 9998 while the pairing panel is open. The phone and Mac verify the code with J-PAKE over TLS and save each other's certificate fingerprints. Closing the window stops discovery and pairing. The peer keeps serving paired phones until you stop the process.
+
+Use `--pair --console` for a terminal-only session. The scripted [device gates](docs/DEVICE_GATES.md) use `--pair-token` for the original full invitation.
 
 ## Read more
 

@@ -17,7 +17,7 @@ wait_for() {
 nohup "$LLAMA_SERVER" -m "$MODEL" --host 127.0.0.1 --port 8080 -c 2048 -np 1 >"$logs/server.log" 2>&1 </dev/null &
 wait_for curl -fs http://127.0.0.1:8080/health
 # An emulator reaches the machine it runs on at 10.0.2.2.
-nohup "$MAC_PEER" --model-file "$MODEL" --host 10.0.2.2 --data "$logs/peer" --pair >"$logs/peer.log" 2>&1 </dev/null &
+nohup "$MAC_PEER" --model-file "$MODEL" --host 10.0.2.2 --data "$logs/peer" --pair-token >"$logs/peer.log" 2>&1 </dev/null &
 wait_for grep -A1 "Pairing code" "$logs/peer.log"
 sleep 1
 grep -A1 "Pairing code" "$logs/peer.log" | tail -1

@@ -42,15 +42,72 @@ class PeerServer(
   private val models: suspend () -> List<PeerModel>,
   private val pairedFile: File,
   private val maxConnections: Int = 8,
+  private val now: () -> Long = System::currentTimeMillis,
 ) : Closeable {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val slots = Semaphore(maxConnections)
-  private val paired = pairedFile.takeIf { it.exists() }?.readLines().orEmpty().filter { it.isNotBlank() }
-    .mapTo(HashSet()) { Digest(it.substringBefore(' ')) }
+  // Older pairing files only contain the fingerprint.
+  private var paired = pairedFile.takeIf { it.exists() }?.readLines().orEmpty().filter { it.isNotBlank() }
+    .associate { Digest(it.substringBefore(' ')) to it.substringAfter(' ', "Phone") }
   private var invitation: Invitation? = null
+  private var pin: Pin? = null
+  private var lastDevice: PairedDevice? = null
+  private val random = SecureRandom()
   private lateinit var socket: SSLServerSocket
 
   private class Invitation(val token: String, val expiresAtMs: Long, var triesLeft: Int = 5)
+
+  class Pin internal constructor(val digits: String, val expiresAtMs: Long) {
+    internal var attempts = 0
+    internal var inFlight = 0
+  }
+
+  data class PairedDevice(val name: String, val fingerprint: Digest)
+
+  /** Only the desktop can open or renew the pairing window. */
+  @Synchronized
+  fun openPairing(): Pin {
+    val digits = random.nextInt(10_000).toString().padStart(4, '0')
+    lastDevice = null
+    return Pin(digits, now() + 300_000).also { pin = it }
+  }
+
+  @Synchronized
+  fun closePairing() {
+    pin = null
+  }
+
+  @Synchronized
+  fun currentPin(): Pin? = pin?.takeIf { now() < it.expiresAtMs && it.attempts < 5 }
+
+  /** Renew only while the desktop panel is open. Exhausted attempts require user action. */
+  @Synchronized
+  fun refreshPin(): Pin? {
+    val current = pin ?: return null
+    if (current.attempts >= 5) return current.takeIf { it.inFlight > 0 }
+    return if (now() >= current.expiresAtMs) openPairing() else current
+  }
+
+  @Synchronized
+  fun pairedDevice(): PairedDevice? = lastDevice
+
+  @Synchronized
+  fun pairedDevices(): List<PairedDevice> = paired.map { (id, name) -> PairedDevice(name, id) }
+
+  @Synchronized
+  private fun reserveAttempt(): Pin? = currentPin()?.also {
+    it.attempts++
+    it.inFlight++
+  }
+
+  @Synchronized
+  private fun finishPairing(attempt: Pin, device: Digest, deviceName: String): Boolean {
+    if (pin !== attempt || now() >= attempt.expiresAtMs) return false
+    pin = null
+    saveDevices(paired + (device to deviceName))
+    lastDevice = PairedDevice(deviceName, device)
+    return true
+  }
 
   /** Starts listening and returns the port. */
   fun start(port: Int = 0, bind: String = "0.0.0.0"): Int {
@@ -78,11 +135,12 @@ class PeerServer(
 
   @Synchronized
   fun unpair(fingerprint: Digest) {
-    paired -= fingerprint
-    pairedFile.writeText(paired.joinToString("\n") { it.sha256Hex })
+    saveDevices(paired - fingerprint)
+    if (lastDevice?.fingerprint == fingerprint) lastDevice = null
   }
 
   override fun close() {
+    closePairing()
     if (::socket.isInitialized) socket.close()
     scope.cancel()
   }
@@ -118,6 +176,25 @@ class PeerServer(
     val message = connection.receive()
     if (message is PeerMessage.Pair) {
       connection.send(if (redeem(message, device)) description() else refusal("The pairing code is wrong or has expired"))
+      return
+    }
+    if (message is PeerMessage.PairingStatus) {
+      connection.send(if (currentPin() != null) PeerMessage.Ready(name) else refusal(PAIRING_CLOSED))
+      return
+    }
+    if (message is PeerMessage.PairWithPin) {
+      val attempt = reserveAttempt()
+      if (attempt == null) {
+        connection.send(refusal(PAIRING_CLOSED))
+        return
+      }
+      try {
+        connection.confirmPin(attempt.digits, device, identity.fingerprint, onMac = true)
+        val label = deviceLabel(message.deviceName)
+        connection.send(if (finishPairing(attempt, device, label)) description() else refusal(PAIRING_CLOSED))
+      } finally {
+        synchronized(this) { attempt.inFlight-- }
+      }
       return
     }
     if (!isPaired(device)) {
@@ -233,13 +310,22 @@ class PeerServer(
     }
     if (!MessageDigest.isEqual(current.token.encodeToByteArray(), request.token.encodeToByteArray())) return false
     invitation = null
-    paired += device
-    pairedFile.parentFile?.mkdirs()
-    pairedFile.writeText(paired.joinToString("\n") { it.sha256Hex })
+    saveDevices(paired + (device to deviceLabel(request.deviceName)))
     return true
   }
 
+  private fun deviceLabel(name: String) = name.take(64).filterNot { it.isISOControl() }.ifBlank { "Phone" }
+
+  private fun saveDevices(devices: Map<Digest, String>) {
+    pairedFile.parentFile?.mkdirs()
+    val tmp = File(pairedFile.parentFile, "${pairedFile.name}.tmp")
+    tmp.writeText(devices.entries.joinToString("\n") { "${it.key.sha256Hex} ${it.value}" })
+    if (!tmp.renameTo(pairedFile)) throw IOException("Could not save paired phones")
+    paired = devices
+  }
+
   private companion object {
+    const val PAIRING_CLOSED = "Pairing is closed. Start pairing again on your Mac."
     const val HANDSHAKE_TIMEOUT_MS = 15_000
   }
 }

@@ -18,18 +18,26 @@ import ai.symbiotic.core.host.HostConfig
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
 import ai.symbiotic.core.host.testing.TestDatabase
+import ai.symbiotic.core.peer.MacEndpoint
 import ai.symbiotic.core.peer.PairedPeer
+import ai.symbiotic.core.peer.PeerDiscovery
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.peer.PeerIdentity
 import ai.symbiotic.core.peer.PeerModel
 import ai.symbiotic.core.peer.PeerServer
+import ai.symbiotic.core.spi.ProbeLevel
+import ai.symbiotic.core.spi.ProbeVerdict
 import com.sun.net.httpserver.HttpServer
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -76,6 +84,7 @@ class MacPeerTest {
   private val plugin = LocalServerPlugin("http://127.0.0.1:${modelServer.address.port}".toHttpUrl(), "big-model", model)
   private val macStore = FileArtifactStore(dir.resolve("mac"))
   private val mac = InferenceHost(macStore, SqlJobJournal(TestDatabase()), listOf(plugin), listOf(plugin), DeviceProfiles(null, "mac"))
+  private var now = 0L
   private var server = newServer()
   private var port = server.start(bind = "127.0.0.1")
   private val peer = PairedPeer(PeerIdentity.loadOrCreate(dir.resolve("phone.pem"), "phone"), dir.resolve("pairing.json"), "phone")
@@ -86,7 +95,7 @@ class MacPeerTest {
 
   private fun newServer() = PeerServer(
     "mac", PeerIdentity.loadOrCreate(dir.resolve("mac.pem"), "mac"), mac, macStore,
-    { listOf(PeerModel(model, plugin.pluginId, "big-model", plugin.supportedOperations)) }, dir.resolve("paired.txt"),
+    { listOf(PeerModel(model, plugin.pluginId, "big-model", plugin.supportedOperations)) }, dir.resolve("paired.txt"), now = { now },
   )
 
   @After
@@ -107,6 +116,87 @@ class MacPeerTest {
   )
 
   private fun test(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(30_000, block) }
+
+  private fun endpoint() = MacEndpoint("mac", "127.0.0.1", port)
+
+  @Test
+  fun aBeaconLeadsToAuthenticatedPairingAndOnePermittedStage() = test {
+    val pin = server.openPairing()
+    val address = InetAddress.getByName("127.0.0.1")
+    val sender = async(Dispatchers.IO) {
+      DatagramSocket().use { socket ->
+        repeat(10) {
+          PeerDiscovery.advertise(socket, "mac", port, address)
+          kotlinx.coroutines.delay(100)
+        }
+      }
+    }
+    val hosts = PeerDiscovery.hosts().first { endpoint() in it }
+    sender.cancel()
+    val challenge = peer.beginPairing(hosts.first { it == endpoint() })
+    assertTrue(peer.bundles().isEmpty())
+    val wrong = if (pin.digits == "0000") "0001" else "0000"
+    assertTrue(runCatching { peer.pair(challenge, wrong) }.isFailure)
+    assertTrue(peer.bundles().isEmpty())
+    assertEquals(null, server.pairedDevice())
+    peer.pair(challenge, pin.digits)
+    assertEquals("phone", server.pairedDevice()?.name)
+    assertEquals(null, server.currentPin())
+    assertTrue(runCatching { peer.pair(challenge, pin.digits) }.isFailure)
+    assertEquals("big whale", phone.submit(GenerateText, input, allowed).orThrow().await().orThrow().value.text)
+    val device = server.pairedDevices().single()
+    server.close()
+    server = newServer()
+    server.start(port, "127.0.0.1")
+    assertEquals(device, server.pairedDevices().single())
+    val bundle = peer.bundles().single()
+    assertEquals(ProbeVerdict.Pass, peer.probe(bundle, ProbeLevel.REACHABILITY))
+    server.unpair(device.fingerprint)
+    assertTrue(peer.probe(bundle, ProbeLevel.REACHABILITY) is ProbeVerdict.Fail)
+    assertTrue(server.pairedDevices().isEmpty())
+  }
+
+  @Test
+  fun pinsExpireAndLockAfterFiveAttempts() = test {
+    val pin = server.openPairing()
+    val challenge = peer.beginPairing(endpoint())
+    now = pin.expiresAtMs
+    assertTrue(runCatching { peer.pair(challenge, pin.digits) }.isFailure)
+    val next = requireNotNull(server.refreshPin())
+    assertTrue(next.expiresAtMs > now)
+    val wrong = if (next.digits == "0000") "0001" else "0000"
+    repeat(5) { assertTrue(runCatching { peer.pair(challenge, wrong) }.isFailure) }
+    assertEquals(null, server.currentPin())
+    assertTrue(runCatching { peer.pair(challenge, next.digits) }.isFailure)
+    assertTrue(peer.bundles().isEmpty())
+  }
+
+  @Test
+  fun aDifferentMacCannotTakeOverDuringCodeEntry() = test {
+    server.openPairing()
+    val challenge = peer.beginPairing(endpoint())
+    server.close()
+    val replacement = PeerServer(
+      "mac", PeerIdentity.loadOrCreate(dir.resolve("other.pem"), "mac"), mac, macStore,
+      { emptyList() }, dir.resolve("other-paired.txt"),
+    )
+    replacement.use {
+      it.start(port, "127.0.0.1")
+      val pin = it.openPairing()
+      assertTrue(runCatching { peer.pair(challenge, pin.digits) }.isFailure)
+      assertTrue(it.pairedDevices().isEmpty())
+      assertTrue(peer.bundles().isEmpty())
+    }
+  }
+
+  @Test
+  fun manualAddressRequiresAnIpv4HostAndUsablePort() {
+    assertEquals(endpoint().copy(hostname = "127.0.0.1"), MacEndpoint.manual("127.0.0.1", port.toString()))
+    listOf("127.1", "localhost", "1.2.3.256", "00.1.1.1", "255.255.255.255").forEach {
+      assertEquals(null, MacEndpoint.manual(it, "8790"))
+    }
+    assertEquals(null, MacEndpoint.manual("10.0.0.2", "65536"))
+  }
 
   @Test
   fun aPermittedStageRunsOnTheMacWithProvenance() = test {

@@ -95,7 +95,7 @@ if [[ $logic == 1 ]]; then
 fi
 if [[ -n $code ]]; then
   if [[ $code == ask ]]; then
-    read -rp "Run symbiotic-mac-peer --pair on the Mac and enter its code: " code
+    read -rp "Run symbiotic-mac-peer --pair-token on the Mac and enter its code: " code
   elif [[ -x $code ]]; then
     code=$("$code")
   fi
@@ -106,6 +106,7 @@ if [[ $benchmark == 1 ]]; then
 fi
 if [[ $extra == 1 ]]; then
   suite interface $tests "-e class $package.SymbioticUiTest"
+  suite pairing $tests "-e class $package.MacPairingTest"
   [[ $gates == 0 ]] || suite screen $tests "-e class $package.InferenceScreenTest"
   device install -r -g "$root/engine/media3/build/outputs/apk/androidTest/debug/media3-debug-androidTest.apk"
   suite render ai.symbiotic.engine.media3.test ""

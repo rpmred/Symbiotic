@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,10 +49,19 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InferenceScreen(state: InferenceUiState, viewModel: InferenceViewModel, onBack: () -> Unit) {
+  if (state.pairingOpen) {
+    MacPairingScreen(state, viewModel)
+    return
+  }
   Scaffold(
     topBar = {
       TopAppBar(
         title = { Text("On-device inference") },
+        actions = {
+          IconButton(onClick = { viewModel.showPairing(true) }, enabled = state.busy == null) {
+            Icon(Icons.Default.Computer, contentDescription = "Paired Mac")
+          }
+        },
         navigationIcon = {
           IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
@@ -309,11 +319,9 @@ private fun ScriptCard(state: InferenceUiState, viewModel: InferenceViewModel) =
 
 @Composable
 private fun MacCard(state: InferenceUiState, viewModel: InferenceViewModel) = Section("Paired Mac") {
-  var code by rememberSaveable { mutableStateOf("") }
   if (state.macName == null) {
-    Text("Run symbiotic-mac-peer --pair on the Mac and enter its code here.", style = MaterialTheme.typography.bodySmall)
-    Field(code, "Pairing code", "pairing_code") { code = it }
-    Button(onClick = { viewModel.pair(code) }, enabled = code.isNotBlank() && state.busy == null) { Text("Pair") }
+    Text("Connect over Wi-Fi to use a model on your Mac.", style = MaterialTheme.typography.bodySmall)
+    Button(onClick = { viewModel.showPairing(true) }, enabled = state.busy == null) { Text("Pair a Mac") }
   } else {
     Text("Paired with ${state.macName}")
     FilterChip(

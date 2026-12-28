@@ -26,7 +26,7 @@ The script removes the installed application and its data first, because gate 2 
 | Option | Effect |
 | --- | --- |
 | `-s SERIAL` | Picks one of several connected devices |
-| `-m ask` | Also runs gate 7, last, and asks for the pairing code that `symbiotic-mac-peer --pair` prints. A code expires after ten minutes |
+| `-m ask` | Also runs gate 7, last, and asks for the pairing code that `symbiotic-mac-peer --pair-token` prints. A code expires after ten minutes |
 | `-l` | Also runs the logic tests of every module on the phone, with its own SQLite, TLS and core library |
 | `-n` | Runs no gate and needs no model. Combine it with `-l` or `-u` |
 | `-b` | Also compares the schedulers under a mixed load |

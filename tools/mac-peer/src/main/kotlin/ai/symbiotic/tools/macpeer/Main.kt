@@ -7,6 +7,7 @@ import ai.symbiotic.core.host.DeviceProfiles
 import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
+import ai.symbiotic.core.peer.MacEndpoint
 import ai.symbiotic.core.peer.PeerIdentity
 import ai.symbiotic.core.peer.PeerModel
 import ai.symbiotic.core.peer.PeerServer
@@ -25,19 +26,25 @@ Start the server first, for example: llama-server -m <path> --port 8080
   --model-file <path>   The weights the server uses. Hashed to identify the model.
   --server <url>        The model server. Must be on this Mac. Default http://127.0.0.1:8080
   --port <number>       Port to listen on. Default 8790
-  --host <address>      Address the phone uses to reach this Mac. Default: this Mac's host name
+  --host <address>      Override the address shown for manual entry or included in a token
   --data <directory>    Keys and pairings. Default ~/.symbiotic-peer
-  --pair                Print a one-time pairing code
+  --pair                Open the pairing panel and advertise on the local network
+  --console             Show the four digits in the terminal instead of a window
+  --pair-token          Print a one-time full invitation for device gates
 """
 
 fun main(args: Array<String>) {
   val options = mutableMapOf<String, String>()
   var pair = false
+  var console = false
+  var token = false
   var i = 0
   while (i < args.size) {
     val name = args[i]
     when {
       name == "--pair" -> pair = true
+      name == "--console" -> console = true
+      name == "--pair-token" -> token = true
       name in setOf("--model-file", "--server", "--port", "--host", "--data") && i + 1 < args.size -> options[name] = args[++i]
       else -> {
         System.err.println(USAGE)
@@ -47,7 +54,7 @@ fun main(args: Array<String>) {
     i++
   }
   val modelFile = options["--model-file"]?.let(::File)
-  if (modelFile == null || !modelFile.isFile) {
+  if (modelFile == null || !modelFile.isFile || (token && pair) || (console && !pair)) {
     System.err.println(USAGE)
     exitProcess(2)
   }
@@ -56,7 +63,8 @@ fun main(args: Array<String>) {
   val plugin = LocalServerPlugin(
     (options["--server"] ?: "http://127.0.0.1:8080").toHttpUrl(), modelFile.name, modelFile.inputStream().use { Digest.of(it) },
   )
-  val name = InetAddress.getLocalHost().hostName
+  val hostname = InetAddress.getLocalHost().hostName
+  val name = hostname.substringBefore('.')
   val store = FileArtifactStore(data.resolve("artifacts"))
   // Jobs from a phone are never kept past the process, so the journal lives in memory.
   val host = InferenceHost(
@@ -73,9 +81,10 @@ fun main(args: Array<String>) {
       runBlocking { host.stop() }
     },
   )
-  val port = server.start(options["--port"]?.toInt() ?: 8790)
+  val port = server.start(options["--port"]?.toInt() ?: MacEndpoint.DEFAULT_PORT)
   println("Listening on port $port with ${modelFile.name} (${plugin.bundle.digest.short})")
-  if (pair) println("Pairing code, valid once for 10 minutes:\n${server.invite(options["--host"] ?: name)}")
+  if (pair) showPairing(server, name, port, options["--host"], console)
+  if (token) println("Pairing code, valid once for 10 minutes:\n${server.invite(options["--host"] ?: hostname)}")
   Thread.currentThread().join()
 }
 

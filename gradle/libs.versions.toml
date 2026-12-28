@@ -28,6 +28,7 @@ junit = "4.13.2"
 sqliteJdbc = "3.50.3.0"
 
 [libraries]
+bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.87" }
 webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 # AndroidX Core & Lifecycle
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }

@@ -28,7 +28,8 @@ import ai.symbiotic.core.host.install.InstallPhase
 import ai.symbiotic.core.host.install.ModelFile
 import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.spi.BundleManifest
-import ai.symbiotic.core.peer.PairingCode
+import ai.symbiotic.core.peer.MacEndpoint
+import ai.symbiotic.core.peer.PairedPeer
 import ai.symbiotic.feature.companion.CompanionSession
 import ai.symbiotic.feature.companion.Turn
 import ai.symbiotic.feature.notebook.NotebookAnswer
@@ -77,6 +78,9 @@ data class InferenceUiState(
   val turns: List<Turn> = emptyList(),
   val typing: String = "",
   val macName: String? = null,
+  val pairingOpen: Boolean = false,
+  val selectedMac: MacEndpoint? = null,
+  val challenge: PairedPeer.Challenge? = null,
   val project: Project? = null,
   val beatId: String? = null,
   val recordingNote: Boolean = false,
@@ -383,10 +387,24 @@ class InferenceViewModel(private val container: SymbioticContainer) : ViewModel(
     container.project.rejectProposal(proposal.id)
   }
 
+  val localNetworkAccess get() = container.localNetworkAccess
+
+  fun showPairing(open: Boolean) {
+    _state.update { it.copy(pairingOpen = open, selectedMac = null, challenge = null, error = null) }
+  }
+
+  fun selectMac(endpoint: MacEndpoint) = run("Connecting") {
+    _state.update { it.copy(selectedMac = endpoint, challenge = null) }
+    val challenge = container.pairedMac.beginPairing(endpoint)
+    _state.update { it.copy(challenge = challenge) }
+  }
+
   fun pair(code: String) = run("Pairing") {
-    container.pairedMac.pair(requireNotNull(PairingCode.parse(code)) { "That is not a pairing code" })
-    refreshAll()
-    done("Paired with ${container.pairedMac.peerName}")
+    val challenge = checkNotNull(_state.value.challenge)
+    container.pairedMac.pair(challenge, code)
+    val name = container.pairedMac.peerName
+    _state.update { it.copy(macName = name, allowMac = false, challenge = null, selectedMac = null) }
+    done("Paired with $name")
   }
 
   fun unpair() = run("Forgetting the Mac") {

@@ -71,6 +71,35 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
 
   val peerName: String? get() = pairing?.peerName
 
+  /** A tentative pin, held only while the user is looking at the code entry screen. */
+  class Challenge internal constructor(val endpoint: MacEndpoint, internal val fingerprint: Digest)
+
+  suspend fun beginPairing(endpoint: MacEndpoint): Challenge = io {
+    openSocket(endpoint.ip, endpoint.port, null).use { socket ->
+      val fingerprint = PeerIdentity.peerFingerprint(socket)
+      val connection = PeerConnection(socket)
+      connection.send(PeerMessage.PairingStatus)
+      when (val reply = connection.receive(4096)) {
+        is PeerMessage.Ready -> Challenge(endpoint.copy(hostname = reply.name.take(255)), fingerprint)
+        is PeerMessage.Failure -> throw IOException(reply.message)
+        else -> throw IOException("This Mac does not support pairing")
+      }
+    }
+  }
+
+  suspend fun pair(challenge: Challenge, pin: String) = io {
+    require(pin.length == 4 && pin.all { it in '0'..'9' })
+    val endpoint = challenge.endpoint
+    val fingerprint = challenge.fingerprint
+    val description = openSocket(endpoint.ip, endpoint.port, fingerprint).use { socket ->
+      val connection = PeerConnection(socket)
+      connection.send(PeerMessage.PairWithPin(deviceName))
+      connection.confirmPin(pin, identity.fingerprint, fingerprint, onMac = false)
+      connection.receive()
+    }
+    store(Pairing(endpoint.ip, endpoint.port, fingerprint, "", emptyList()), description)
+  }
+
   suspend fun pair(code: PairingCode) {
     val description = connect(code.host, code.port, code.fingerprint).use { connection ->
       io {
@@ -81,9 +110,10 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
     store(Pairing(code.host, code.port, code.fingerprint, "", emptyList()), description)
   }
 
+  @Synchronized
   fun forget() {
+    if (file.exists() && !file.delete()) throw IOException("Could not remove the saved pairing")
     pairing = null
-    file.delete()
   }
 
   override suspend fun bundles(): List<VerifiedBundle> = pairing?.models.orEmpty().map { model ->
@@ -107,7 +137,10 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
           connection.receive()
         }
       }
-      store(peer, description)
+      synchronized(this) {
+        if (pairing !== peer) return ProbeVerdict.Fail("The pairing changed")
+        store(peer, description)
+      }
       if (pairing?.models.orEmpty().any { it.digest == bundle.digest }) {
         ProbeVerdict.Pass
       } else {
@@ -123,6 +156,7 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
     return RemoteModel(peer, bundle.digest)
   }
 
+  @Synchronized
   private fun store(base: Pairing, reply: PeerMessage) {
     when (reply) {
       is PeerMessage.Description -> {
@@ -138,13 +172,18 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
   }
 
   private suspend fun connect(host: String, port: Int, fingerprint: Digest): PeerConnection = io {
-    val socket = identity.sslContext { it == fingerprint }.socketFactory.createSocket() as SSLSocket
+    val socket = openSocket(host, port, fingerprint)
+    socket.soTimeout = 0
+    PeerConnection(socket)
+  }
+
+  private fun openSocket(host: String, port: Int, fingerprint: Digest?): SSLSocket {
+    val socket = identity.sslContext { fingerprint == null || it == fingerprint }.socketFactory.createSocket() as SSLSocket
     try {
       socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
       socket.soTimeout = CONNECT_TIMEOUT_MS
       socket.startHandshake()
-      socket.soTimeout = 0
-      PeerConnection(socket)
+      return socket
     } catch (e: IOException) {
       socket.close()
       throw e
