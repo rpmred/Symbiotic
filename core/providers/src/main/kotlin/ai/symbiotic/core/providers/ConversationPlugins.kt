@@ -44,8 +44,6 @@ import ai.symbiotic.core.spi.VerifiedBundle
 import ai.symbiotic.core.spi.write
 import java.io.ByteArrayOutputStream
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -55,6 +53,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Shared by providers that only run live sessions. */
@@ -299,14 +299,41 @@ class RemoteDuplexPlugin(
     val root = coroutineContext[Job]!!
     // The server labels nothing with our epoch. After an interrupt, output counts as stale until
     // the server confirms that the cancelled response ended.
-    val serverEpoch = AtomicLong(currentEpoch())
-    val responding = AtomicBoolean(false)
+    val lock = Mutex()
+    var seen = currentEpoch()
+    var serverEpoch = seen
+    var responding = false
+
+    /** Passes an interruption on once. It has to reach the server before anything the user says next. */
+    suspend fun followEpoch() = lock.withLock {
+      val now = currentEpoch()
+      if (now != seen) {
+        seen = now
+        // A quiet server confirms nothing, so the new epoch starts at once.
+        if (!responding) serverEpoch = now
+        session.interrupt()
+      }
+    }
+
+    /** The epoch that output arriving now belongs to. */
+    suspend fun outputEpoch(startsResponse: Boolean) = lock.withLock {
+      if (startsResponse) responding = true
+      serverEpoch
+    }
+
+    /** Ends the server's response and returns the epoch that it belonged to. */
+    suspend fun endResponse() = lock.withLock {
+      serverEpoch.also {
+        serverEpoch = currentEpoch()
+        responding = false
+      }
+    }
+
     try {
       signal.onCancel { root.cancel(CancellationException("The session closed")) }.use {
         val events = launch {
           val reply = StringBuilder()
           session.events.collect { event ->
-            if (event is DuplexEvent.TextChunk || event is DuplexEvent.AudioChunk) responding.set(true)
             val output = when (event) {
               is DuplexEvent.TextChunk -> ConversationOutput.Token(event.text).also { reply.append(event.text) }
               is DuplexEvent.AudioChunk -> ConversationOutput.Speech(event.sampleRateHz, event.pcmBytes)
@@ -314,9 +341,7 @@ class RemoteDuplexPlugin(
                 "response.done", "response.cancelled" -> {
                   val done = ConversationOutput.TurnDone(reply.toString())
                   reply.clear()
-                  emit(Packet(serverEpoch.get(), 0, done))
-                  serverEpoch.set(currentEpoch())
-                  responding.set(false)
+                  emit(Packet(endResponse(), 0, done))
                   null
                 }
                 "error" -> ConversationOutput.TurnFailed(event.payloadJson.take(200))
@@ -325,28 +350,24 @@ class RemoteDuplexPlugin(
               is DuplexEvent.Disconnected -> error("The endpoint disconnected: ${event.reason ?: "closed"}")
               is DuplexEvent.Connected -> null
             }
-            if (output != null) emit(Packet(serverEpoch.get(), 0, output))
+            if (output != null) {
+              val startsResponse = event is DuplexEvent.TextChunk || event is DuplexEvent.AudioChunk
+              emit(Packet(outputEpoch(startsResponse), 0, output))
+            }
           }
         }
         val interrupts = launch {
-          var seen = currentEpoch()
           while (isActive) {
-            val now = currentEpoch()
-            if (now != seen) {
-              seen = now
-              // A quiet server confirms nothing, so the new epoch starts at once.
-              if (!responding.get()) serverEpoch.set(now)
-              session.interrupt()
-            }
+            followEpoch()
             delay(10)
           }
         }
         input.collect { packet ->
-          if (!responding.get()) serverEpoch.set(packet.epoch)
+          followEpoch()
           when (val message = packet.value) {
             is ConversationInput.Audio -> session.sendAudioPcm(message.pcm16)
             is ConversationInput.Text -> {
-              responding.set(true)
+              lock.withLock { responding = true }
               session.sendText(message.text)
             }
             // The server detects the end of speech itself.

@@ -59,7 +59,7 @@ class RemoteDuplexTest {
   }
 
   @Test
-  fun outputOfAnInterruptedResponseIsDroppedUntilTheServerConfirms() {
+  fun outputOfAnInterruptedResponseIsDroppedUntilTheServerConfirms() = repeat(50) {
     val sophon = FakeSophon()
     withHost(
       listOf(RemoteDuplexPlugin(sophon) { config }),
@@ -87,6 +87,8 @@ class RemoteDuplexTest {
       // A server that was quiet has nothing to confirm, so the next answer must still arrive.
       val quiet = session.interrupt()
       session.send(ConversationInput.Text("two"), 1)
+      assertEquals("interrupt", sophon.calls.receive())
+      assertEquals("text:two", sophon.calls.receive())
       sophon.say("answer")
       assertEquals(quiet, seen.receive().epoch)
 
