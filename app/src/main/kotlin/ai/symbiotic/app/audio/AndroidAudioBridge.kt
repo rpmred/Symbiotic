@@ -15,6 +15,9 @@ import java.nio.ByteOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -134,6 +137,29 @@ class AndroidAudioBridge(
     track.write(pcmBytes, 0, pcmBytes.size)
     track.play()
   }
+
+  /** Microphone audio as 16-bit mono PCM, for as long as it is collected. */
+  @SuppressLint("MissingPermission")
+  fun microphone(sampleRateHz: Int = 16_000): Flow<ByteArray> = flow {
+    val size = AudioRecord.getMinBufferSize(sampleRateHz, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+      .coerceAtLeast(4_096)
+    val recorder = AudioRecord(
+      MediaRecorder.AudioSource.VOICE_COMMUNICATION, sampleRateHz, AudioFormat.CHANNEL_IN_MONO,
+      AudioFormat.ENCODING_PCM_16BIT, size * 2,
+    )
+    try {
+      check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone is not available" }
+      recorder.startRecording()
+      val chunk = ByteArray(sampleRateHz / 10 * 2)
+      while (true) {
+        val read = recorder.read(chunk, 0, chunk.size)
+        check(read >= 0) { "The microphone stopped (error $read)" }
+        if (read > 0) emit(chunk.copyOf(read))
+      }
+    } finally {
+      recorder.release()
+    }
+  }.flowOn(Dispatchers.IO)
 
   fun stopPlayback() {
     activePlayer?.let { mp ->

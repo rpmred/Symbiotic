@@ -28,6 +28,7 @@ kotlin {
 
 dependencies {
   api(project(":core:domain"))
+  api(project(":core:workflow"))
   api(libs.media3.common)
   implementation(libs.media3.effect)
   implementation(libs.media3.exoplayer)

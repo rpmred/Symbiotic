@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- LiteRT-LM cannot always be interrupted, so it runs where it can be killed safely. -->
+        <service
+            android:name=".LiteRtLmWorkerService"
+            android:exported="false"
+            android:process=":inference" />
+
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libvndksupport.so"
+            android:required="false" />
+    </application>
+
+</manifest>

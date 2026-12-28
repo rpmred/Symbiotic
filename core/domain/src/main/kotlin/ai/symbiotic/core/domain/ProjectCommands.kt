@@ -76,11 +76,36 @@ sealed interface ProjectCommand {
   data class SetMusicBed(val musicBed: MusicBed?) : ProjectCommand
 }
 
+/** The one beat a command changes, or null for a project-wide command. */
+val ProjectCommand.targetBeatId: String?
+  get() = when (this) {
+    is ProjectCommand.SetScript -> beatId
+    is ProjectCommand.SetBeatVoice -> beatId
+    is ProjectCommand.SetBeatAnchor -> beatId
+    is ProjectCommand.AddCutaway -> beatId
+    is ProjectCommand.TrimCutaway -> beatId
+    is ProjectCommand.RemoveCutaway -> beatId
+    is ProjectCommand.AddPipClip -> beatId
+    is ProjectCommand.RemovePipClip -> beatId
+    is ProjectCommand.AddOverlay -> beatId
+    is ProjectCommand.MoveOverlay -> beatId
+    is ProjectCommand.RemoveOverlay -> beatId
+    is ProjectCommand.SetCaptionStyle -> beatId
+    is ProjectCommand.SetMusicBed -> null
+  }
+
+@Serializable
+enum class LogKind { EDIT, UNDO, REDO }
+
 @Serializable
 data class CommandLogEntry(
   val resultingRevision: Long,
   val origin: String,
   val commands: List<ProjectCommand>,
+  /** Undo and redo are history too, so replaying the log also reproduces abandoned branches. */
+  val kind: LogKind = LogKind.EDIT,
+  /** The inference job whose result this edit applied. */
+  val jobId: String? = null,
 )
 
 @Serializable
@@ -110,4 +135,10 @@ sealed interface DispatchResult {
   data class Applied(val project: Project) : DispatchResult
 
   data class Rejected(val reason: String) : DispatchResult
+
+  /** The beat changed since [proposal] was based on it. Nothing was applied. */
+  data class Conflict(val proposal: EditProposal) : DispatchResult
+
+  /** The same job's result was applied before. Nothing was applied again. */
+  data class AlreadyApplied(val project: Project) : DispatchResult
 }

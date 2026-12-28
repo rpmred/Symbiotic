@@ -11,6 +11,5 @@ dependencies {
   api(project(":core:contracts"))
   api(project(":core:transport"))
   testImplementation(libs.junit)
-  testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation(libs.ktor.client.mock)
+  testImplementation(libs.okhttp.mockwebserver)
 }

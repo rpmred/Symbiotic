@@ -10,55 +10,41 @@ import kotlinx.coroutines.sync.withLock
  * One-Writer Store for the Symbiotic beat document (WeftCut + FableCut + Scarlet patterns).
  *
  * Invariants:
- * 1. Every mutation (UI gesture, LLM batch, finished Voicebox/ComfyUI/LocAvatar job) flows through [dispatch].
- * 2. Every batch is validated against [baseRevision] and applied whole-or-nothing.
- * 3. Every accepted dispatch bumps [Project.revision], pushes an immutable undo snapshot, and appends to [commandLog].
- * 4. AI suggestions enter as [PendingChangeBatch] entries with exact Before/After snapshots for Keep/Revise/Reject.
+ * 1. Every mutation (UI gesture, LLM batch, finished Voicebox/ComfyUI/LocAvatar job) flows through this store.
+ * 2. Every batch is validated against its base revision and applied whole-or-nothing.
+ * 3. Every accepted change, including undo and redo, gets a new, higher [Project.revision] and a [commandLog] entry.
+ * 4. AI suggestions enter as [PendingChangeBatch] or [EditProposal] entries and wait for review.
+ * 5. A change is saved before it becomes visible.
  */
 class ProjectStore(
-  initialProject: Project,
+  initial: ProjectSnapshot,
+  private val persistence: ProjectPersistence? = null,
 ) {
-  private val mutex = Mutex()
-  private val undoStack = ArrayDeque<Project>()
-  private val redoStack = ArrayDeque<Project>()
-  private val logEntries = mutableListOf<CommandLogEntry>()
+  constructor(initialProject: Project) : this(ProjectSnapshot(initialProject))
 
-  private val _project = MutableStateFlow(initialProject)
+  private val mutex = Mutex()
+
+  @Volatile
+  private var state = initial
+
+  private val _project = MutableStateFlow(initial.project)
   val project: StateFlow<Project> = _project.asStateFlow()
 
-  private val _pendingChanges = MutableStateFlow<List<PendingChangeBatch>>(emptyList())
+  private val _pendingChanges = MutableStateFlow(initial.pending)
   val pendingChanges: StateFlow<List<PendingChangeBatch>> = _pendingChanges.asStateFlow()
 
-  val canUndo: Boolean get() = undoStack.isNotEmpty()
-  val canRedo: Boolean get() = redoStack.isNotEmpty()
-  val commandLog: List<CommandLogEntry> get() = logEntries.toList()
+  private val _proposals = MutableStateFlow(initial.proposals)
+  val proposals: StateFlow<List<EditProposal>> = _proposals.asStateFlow()
+
+  val canUndo: Boolean get() = state.undo.isNotEmpty()
+  val canRedo: Boolean get() = state.redo.isNotEmpty()
+  val commandLog: List<CommandLogEntry> get() = state.log
 
   suspend fun dispatch(
     commands: List<ProjectCommand>,
     baseRevision: Long,
     origin: String = "ui",
-  ): DispatchResult = mutex.withLock {
-    val current = _project.value
-    if (baseRevision != current.revision) {
-      return DispatchResult.Rejected(
-        "Stale revision: batch expected rev $baseRevision but store is at rev ${current.revision}",
-      )
-    }
-    if (commands.isEmpty()) {
-      return DispatchResult.Rejected("Command batch is empty")
-    }
-
-    val applied = applyBatchPure(current, commands).getOrElse { err ->
-      return DispatchResult.Rejected(err.message ?: "Invalid command batch")
-    }
-
-    val next = applied.copy(revision = current.revision + 1L)
-    undoStack.addLast(current)
-    redoStack.clear()
-    logEntries.add(CommandLogEntry(resultingRevision = next.revision, origin = origin, commands = commands))
-    _project.value = next
-    return DispatchResult.Applied(next)
-  }
+  ): DispatchResult = mutex.withLock { apply(state, commands, baseRevision, origin) }
 
   /** Proposes an AI-generated command batch for Scarlet Before/After review without mutating the live project yet. */
   suspend fun proposeAiBatch(
@@ -68,7 +54,7 @@ class ProjectStore(
     commands: List<ProjectCommand>,
     baseRevision: Long,
   ): Result<PendingChangeBatch> = mutex.withLock {
-    val current = _project.value
+    val current = state.project
     if (baseRevision != current.revision) {
       return Result.failure(
         IllegalStateException("Stale AI batch: expected rev $baseRevision, current is ${current.revision}"),
@@ -87,56 +73,170 @@ class ProjectStore(
       beforeProject = current,
       afterProject = previewAfter.copy(revision = current.revision + 1L),
     )
-    _pendingChanges.value = _pendingChanges.value + batch
+    commit(state.copy(pending = state.pending + batch))
     Result.success(batch)
   }
 
   /** Accepts a pending AI batch atomically as one undo step. */
-  suspend fun keepPendingBatch(batchId: String): DispatchResult {
-    val batch = _pendingChanges.value.firstOrNull { it.id == batchId && it.status == PendingChangeStatus.PENDING }
+  suspend fun keepPendingBatch(batchId: String): DispatchResult = mutex.withLock {
+    val batch = state.pending.firstOrNull { it.id == batchId && it.status == PendingChangeStatus.PENDING }
       ?: return DispatchResult.Rejected("Pending batch '$batchId' not found")
-    val result = dispatch(batch.commands, baseRevision = batch.baseRevision, origin = batch.origin)
-    if (result is DispatchResult.Applied) {
-      _pendingChanges.value = _pendingChanges.value.map {
-        if (it.id == batchId) it.copy(status = PendingChangeStatus.KEPT) else it
-      }
-    }
-    return result
+    val kept = state.pending.map { if (it.id == batchId) it.copy(status = PendingChangeStatus.KEPT) else it }
+    apply(state.copy(pending = kept), batch.commands, batch.baseRevision, batch.origin)
   }
 
   suspend fun rejectPendingBatch(batchId: String) = mutex.withLock {
-    _pendingChanges.value = _pendingChanges.value.map {
-      if (it.id == batchId && it.status == PendingChangeStatus.PENDING) {
-        it.copy(status = PendingChangeStatus.REJECTED)
-      } else {
-        it
-      }
+    commit(
+      state.copy(
+        pending = state.pending.map {
+          if (it.id == batchId && it.status == PendingChangeStatus.PENDING) {
+            it.copy(status = PendingChangeStatus.REJECTED)
+          } else {
+            it
+          }
+        },
+      ),
+    )
+  }
+
+  /**
+   * Files a model's proposal for review. A proposal whose beat has changed is parked as a conflict.
+   * Filing the same job's result again returns the stored proposal.
+   */
+  suspend fun submitProposal(proposal: EditProposal): Result<EditProposal> = mutex.withLock {
+    state.proposals.firstOrNull { it.provenance.jobId == proposal.provenance.jobId }?.let { return Result.success(it) }
+    val current = state.project
+    val problem = when {
+      proposal.projectId != current.id -> "The proposal is for project '${proposal.projectId}'"
+      proposal.commands.isEmpty() -> "The proposal has no commands"
+      proposal.commands.any { it.targetBeatId != proposal.beatId } -> "The proposal edits more than beat '${proposal.beatId}'"
+      proposal.baseRevision > current.revision -> "The proposal is based on a revision that does not exist"
+      else -> null
     }
+    if (problem != null) return Result.failure(IllegalArgumentException(problem))
+    val matches = proposal.matches(current)
+    if (matches) applyBatchPure(current, proposal.commands).onFailure { return Result.failure(it) }
+    val filed = proposal.copy(status = if (matches) ProposalStatus.PENDING else ProposalStatus.CONFLICTED)
+    commit(state.copy(proposals = state.proposals + filed))
+    Result.success(filed)
+  }
+
+  /**
+   * Applies a proposal as one undo step. If its beat changed meanwhile, the proposal becomes a
+   * conflict and the newer text stays. [overwriteConflict] is the user's explicit choice to apply it anyway.
+   */
+  suspend fun acceptProposal(proposalId: String, overwriteConflict: Boolean = false): DispatchResult = mutex.withLock {
+    val current = state
+    val proposal = current.proposals.firstOrNull { it.id == proposalId }
+      ?: return DispatchResult.Rejected("Proposal '$proposalId' not found")
+    val jobId = proposal.provenance.jobId
+    if (current.log.any { it.jobId == jobId }) return DispatchResult.AlreadyApplied(current.project)
+    if (proposal.status == ProposalStatus.REJECTED) return DispatchResult.Rejected("Proposal '$proposalId' was rejected")
+    if (!proposal.matches(current.project) && !overwriteConflict) {
+      val parked = proposal.copy(status = ProposalStatus.CONFLICTED)
+      if (parked != proposal) commit(current.with(parked))
+      return DispatchResult.Conflict(parked)
+    }
+    apply(
+      current.with(proposal.copy(status = ProposalStatus.ACCEPTED)),
+      proposal.commands, current.project.revision, "proposal:${proposal.provenance.pluginId}", jobId,
+    )
+  }
+
+  suspend fun rejectProposal(proposalId: String) = mutex.withLock {
+    val proposal = state.proposals.firstOrNull { it.id == proposalId && it.status != ProposalStatus.ACCEPTED }
+    if (proposal != null) commit(state.with(proposal.copy(status = ProposalStatus.REJECTED)))
   }
 
   suspend fun undo(): Project? = mutex.withLock {
-    val previous = undoStack.removeLastOrNull() ?: return null
-    redoStack.addLast(_project.value)
-    _project.value = previous
-    previous
+    if (state.undo.isEmpty()) return null
+    commit(stepBack(state))
+    state.project
   }
 
   suspend fun redo(): Project? = mutex.withLock {
-    val next = redoStack.removeLastOrNull() ?: return null
-    undoStack.addLast(_project.value)
-    _project.value = next
-    next
+    if (state.redo.isEmpty()) return null
+    commit(stepForward(state))
+    state.project
   }
 
+  /** Validates and commits [commands] on top of [base], which may already hold a matching status change. */
+  private fun apply(
+    base: ProjectSnapshot,
+    commands: List<ProjectCommand>,
+    baseRevision: Long,
+    origin: String,
+    jobId: String? = null,
+  ): DispatchResult {
+    val current = base.project
+    if (baseRevision != current.revision) {
+      return DispatchResult.Rejected(
+        "Stale revision: batch expected rev $baseRevision but store is at rev ${current.revision}",
+      )
+    }
+    if (commands.isEmpty()) {
+      return DispatchResult.Rejected("Command batch is empty")
+    }
+    val applied = applyBatchPure(current, commands).getOrElse { err ->
+      return DispatchResult.Rejected(err.message ?: "Invalid command batch")
+    }
+    val next = applied.copy(revision = current.revision + 1L)
+    val entry = CommandLogEntry(next.revision, origin, commands, LogKind.EDIT, jobId)
+    commit(base.copy(project = next, undo = base.undo + current, redo = emptyList(), log = base.log + entry))
+    return DispatchResult.Applied(next)
+  }
+
+  private fun commit(next: ProjectSnapshot) {
+    persistence?.save(next)
+    state = next
+    _project.value = next.project
+    _pendingChanges.value = next.pending
+    _proposals.value = next.proposals
+  }
+
+  /** The revision may have moved because of other beats. Only this beat's content decides. */
+  private fun EditProposal.matches(project: Project): Boolean =
+    project.beats.firstOrNull { it.id == beatId }?.digest() == baseBeatDigest
+
+  private fun ProjectSnapshot.with(proposal: EditProposal) =
+    copy(proposals = proposals.map { if (it.id == proposal.id) proposal else it })
+
   companion object {
+    private fun stepBack(from: ProjectSnapshot): ProjectSnapshot {
+      val revision = from.project.revision + 1L
+      return from.copy(
+        project = from.undo.last().copy(revision = revision),
+        undo = from.undo.dropLast(1),
+        redo = from.redo + from.project,
+        log = from.log + CommandLogEntry(revision, "undo", emptyList(), LogKind.UNDO),
+      )
+    }
+
+    private fun stepForward(from: ProjectSnapshot): ProjectSnapshot {
+      val revision = from.project.revision + 1L
+      return from.copy(
+        project = from.redo.last().copy(revision = revision),
+        undo = from.undo + from.project,
+        redo = from.redo.dropLast(1),
+        log = from.log + CommandLogEntry(revision, "redo", emptyList(), LogKind.REDO),
+      )
+    }
+
     /** Rebuilds the exact [Project] state deterministically by replaying [log] from [initial]. */
     fun replay(initial: Project, log: List<CommandLogEntry>): Project {
-      var state = initial
+      var state = ProjectSnapshot(initial)
       for (entry in log) {
-        val next = applyBatchPure(state, entry.commands).getOrThrow()
-        state = next.copy(revision = entry.resultingRevision)
+        state = when (entry.kind) {
+          LogKind.UNDO -> stepBack(state)
+          LogKind.REDO -> stepForward(state)
+          LogKind.EDIT -> state.copy(
+            project = applyBatchPure(state.project, entry.commands).getOrThrow().copy(revision = entry.resultingRevision),
+            undo = state.undo + state.project,
+            redo = emptyList(),
+          )
+        }
       }
-      return state
+      return state.project
     }
 
     fun applyBatchPure(start: Project, commands: List<ProjectCommand>): Result<Project> = runCatching {

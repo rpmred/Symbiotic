@@ -21,6 +21,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -217,8 +218,19 @@ class Media3RenderSpikeTest {
       val previewBeat1GapColor = copyCenterPixel(surface, copyThread)
 
       // Test A: Continuous playback across Beat 1 -> Beat 2 boundary (no seekTo)
-      Thread.sleep(1_050L) // Now ~1,400 ms into the 2,000 ms composition!
-      val previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+      // A slow device starts late, so follow the player's own clock and allow its frame to arrive after it.
+      fun positionMs(): Long {
+        val position = AtomicReference(0L)
+        instr.runOnMainSync { position.set(engine.player?.currentPosition ?: 0L) }
+        return position.get()
+      }
+      val beat2Deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+      while (positionMs() < 1_300L && System.nanoTime() < beat2Deadline) Thread.sleep(20L)
+      var previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+      while (Color.red(previewBeat2ContinuousColor) > 200 && positionMs() in 1_300L..1_800L) {
+        Thread.sleep(20L)
+        previewBeat2ContinuousColor = copyCenterPixel(surface, copyThread)
+      }
 
       // Test B: Live seek during active multi-video playback via Media3PreviewEngine.seekTo()
       val seekReady = CountDownLatch(1)
@@ -329,18 +341,29 @@ class Media3RenderSpikeTest {
   }
 
   private fun copyCenterPixel(surface: Surface, thread: HandlerThread): Int {
-    val latch = CountDownLatch(1)
-    val resultRef = AtomicReference<Int>()
     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    PixelCopy.request(surface, bmp, { res ->
-      resultRef.set(res)
-      latch.countDown()
-    }, Handler(thread.looper))
-    assertTrue("PixelCopy timed out", latch.await(10, TimeUnit.SECONDS))
-    assertEquals(PixelCopy.SUCCESS, resultRef.get())
+    // A slow device can still be drawing its first frame.
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    var result = copyPixels(surface, bmp, thread)
+    while (result == PixelCopy.ERROR_SOURCE_NO_DATA && SystemClock.elapsedRealtime() < deadline) {
+      Thread.sleep(20)
+      result = copyPixels(surface, bmp, thread)
+    }
+    assertEquals(PixelCopy.SUCCESS, result)
     val pixel = bmp.getPixel(width / 2, height / 2)
     bmp.recycle()
     return pixel
+  }
+
+  private fun copyPixels(surface: Surface, into: Bitmap, thread: HandlerThread): Int {
+    val latch = CountDownLatch(1)
+    val result = AtomicReference<Int>()
+    PixelCopy.request(surface, into, {
+      result.set(it)
+      latch.countDown()
+    }, Handler(thread.looper))
+    assertTrue("PixelCopy timed out", latch.await(10, TimeUnit.SECONDS))
+    return result.get()
   }
 
   private fun sampleExportColorsAt(mp4: File, timesUs: List<Long>): List<Int> {

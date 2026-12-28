@@ -61,6 +61,7 @@ fun MeshHubScreen(
   onProbeAll: () -> Unit,
   onOpenService: (ServiceKind) -> Unit,
   onOpenStudio: () -> Unit,
+  onOpenInference: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -158,7 +159,7 @@ fun MeshHubScreen(
             val policies = listOf(
               RoutingPolicy.PREFER_HOST_FALLBACK_ON_DEVICE to "Host + Local",
               RoutingPolicy.HOST_ONLY to "Host Only",
-              RoutingPolicy.ON_DEVICE_ONLY to "Xybrid Only",
+              RoutingPolicy.ON_DEVICE_ONLY to "This phone",
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
               policies.forEachIndexed { index, (policy, shortLabel) ->
@@ -190,6 +191,22 @@ fun MeshHubScreen(
                 color = MaterialTheme.colorScheme.error,
               )
             }
+          }
+        }
+      }
+
+      item(key = "inference_card") {
+        ElevatedCard(
+          onClick = onOpenInference,
+          modifier = Modifier.fillMaxWidth().testTag("open_inference"),
+        ) {
+          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("On-device inference", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Text(
+              "Models, generation, notebook, companions and clips",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }

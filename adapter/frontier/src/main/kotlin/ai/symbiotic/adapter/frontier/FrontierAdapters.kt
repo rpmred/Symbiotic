@@ -35,6 +35,7 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import java.util.Base64
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -117,35 +118,31 @@ class SophonRealtimeAdapter(
   ) : DuplexSession {
     override val events: Flow<DuplexEvent> = flow {
       emit(DuplexEvent.Connected(endpointUrl))
-      try {
-        for (frame in ws.incoming) {
-          if (frame is Frame.Text) {
-            val raw = frame.readText()
-            val obj = runCatching { SymbioticJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull()
-            val type = obj?.get("type")?.jsonPrimitive?.contentOrNull ?: "unknown"
-            when (type) {
-              "response.audio.delta" -> {
-                val b64 = obj?.get("delta")?.jsonPrimitive?.contentOrNull
-                if (!b64.isNullOrEmpty()) {
-                  val pcm = Base64.getDecoder().decode(b64)
-                  emit(DuplexEvent.AudioChunk(pcmBytes = pcm, sampleRateHz = 24_000))
-                }
+      for (frame in ws.incoming) {
+        if (frame is Frame.Text) {
+          val raw = frame.readText()
+          val obj = runCatching { SymbioticJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull()
+          val type = obj?.get("type")?.jsonPrimitive?.contentOrNull ?: "unknown"
+          when (type) {
+            "response.audio.delta" -> {
+              val b64 = obj?.get("delta")?.jsonPrimitive?.contentOrNull
+              if (!b64.isNullOrEmpty()) {
+                val pcm = Base64.getDecoder().decode(b64)
+                emit(DuplexEvent.AudioChunk(pcmBytes = pcm, sampleRateHz = 24_000))
               }
-              "response.audio_transcript.delta", "response.text.delta" -> {
-                val delta = obj?.get("delta")?.jsonPrimitive?.contentOrNull
-                if (!delta.isNullOrEmpty()) {
-                  emit(DuplexEvent.TextChunk(text = delta, source = "sophon"))
-                }
-              }
-              else -> emit(DuplexEvent.ProtocolFrame(eventType = type, payloadJson = raw))
             }
+            "response.audio_transcript.delta", "response.text.delta" -> {
+              val delta = obj?.get("delta")?.jsonPrimitive?.contentOrNull
+              if (!delta.isNullOrEmpty()) {
+                emit(DuplexEvent.TextChunk(text = delta, source = "sophon"))
+              }
+            }
+            else -> emit(DuplexEvent.ProtocolFrame(eventType = type, payloadJson = raw))
           }
         }
-        emit(DuplexEvent.Disconnected(null))
-      } catch (t: Throwable) {
-        emit(DuplexEvent.Disconnected(t.message))
       }
-    }
+      emit(DuplexEvent.Disconnected(null))
+    }.catch { emit(DuplexEvent.Disconnected(it.message)) }
 
     override suspend fun sendText(text: String) {
       val itemCreate = buildJsonObject {

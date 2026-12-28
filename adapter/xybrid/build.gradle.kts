@@ -27,8 +27,14 @@ kotlin {
 
 dependencies {
   api(project(":core:contracts"))
+  api(project(":core:spi"))
   api(libs.xybrid.kotlin)
+  constraints {
+    // The version that Xybrid asks for cannot load on x86_64 devices with 16 KB pages.
+    api(libs.jna)
+  }
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.kotlinx.serialization.json)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
 }

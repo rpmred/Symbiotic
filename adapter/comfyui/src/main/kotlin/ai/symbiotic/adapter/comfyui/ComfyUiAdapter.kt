@@ -32,6 +32,7 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -183,6 +184,10 @@ class ComfyUiAdapter(
     }
     val root = SymbioticJson.instance.parseToJsonElement(resp.bodyAsText()).jsonObject
     val entry = root[promptId]?.jsonObject ?: return emptyList()
+    val status = entry["status"] as? JsonObject
+    if (status?.get("status_str")?.jsonPrimitive?.contentOrNull == "error") {
+      error("ComfyUI could not run the workflow: ${executionError(status) ?: "no reason given"}")
+    }
     val outputs = entry["outputs"]?.jsonObject ?: return emptyList()
     val refs = mutableListOf<MediaOutputRef>()
     outputs.values.forEach { nodeOut ->
@@ -204,6 +209,13 @@ class ComfyUiAdapter(
     }
     return refs
   }
+
+  /** Reads the reason from the `execution_error` entry of the message list. */
+  private fun executionError(status: JsonObject): String? = (status["messages"] as? JsonArray).orEmpty()
+    .mapNotNull { it as? JsonArray }
+    .firstOrNull { (it.firstOrNull() as? JsonPrimitive)?.contentOrNull == "execution_error" }
+    ?.let { it.getOrNull(1) as? JsonObject }
+    ?.get("exception_message")?.jsonPrimitive?.contentOrNull?.trim()?.take(300)
 
   override suspend fun fetchAssetBytes(config: ServiceNodeConfig, ref: MediaOutputRef): ByteArray {
     val resp = httpClient.get(ref.viewUrl) {

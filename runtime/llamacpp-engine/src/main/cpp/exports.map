@@ -1,0 +1,4 @@
+{
+  global: JNI_OnLoad; Java_ai_symbiotic_*;
+  local: *;
+};

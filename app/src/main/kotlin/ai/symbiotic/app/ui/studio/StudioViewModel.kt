@@ -247,9 +247,12 @@ class StudioViewModel(
     }
     viewModelScope.launch {
       when (val res = store.dispatch(listOf(cmd), baseRevision = current.revision, origin = "studio-ui")) {
-        is DispatchResult.Applied -> {
+        is DispatchResult.Applied, is DispatchResult.AlreadyApplied -> {
           _uiState.update { it.copy(overlayText = text, errorMessage = null) }
           compileAndLoadPreview(autoPlay = true)
+        }
+        is DispatchResult.Conflict -> {
+          _uiState.update { it.copy(errorMessage = "The project changed. Review the current edit and try again.") }
         }
         is DispatchResult.Rejected -> {
           _uiState.update { it.copy(errorMessage = res.reason) }
