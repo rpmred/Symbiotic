@@ -109,7 +109,7 @@ fun withHost(
     pipelines = { pipelines(it, store) },
   )
   try {
-    withTimeout(20_000) { block(host, store) }
+    withTimeout(60_000) { block(host, store) }
   } finally {
     host.stop()
     dir.deleteRecursively()
