@@ -19,9 +19,11 @@ okhttp = "5.5.1"
 coil = "3.7.0"
 media3 = "1.12.0-rc02"
 xybrid = "0.23.0"
+webrtc = "150.7871.10"
 junit = "4.13.2"
 
 [libraries]
+webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 # AndroidX Core & Lifecycle
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidxActivity" }

@@ -88,7 +88,7 @@ class XybridOnDeviceAdapter(
 
   override suspend fun listVoices(config: ServiceNodeConfig): List<VoiceDescriptor> = withContext(Dispatchers.IO) {
     ensureInitialized()
-    val modelId = resolveModelId(config.preferredModelId)
+    val modelId = resolveModelId(config.preferredModelId, false)
       ?: return@withContext emptyList()
     Xybrid.model(modelId).load().use { model ->
       model.voices().map { voice ->
@@ -108,7 +108,7 @@ class XybridOnDeviceAdapter(
     request: SpeechSynthesisRequest,
   ): AudioPayload = withContext(Dispatchers.IO) {
     ensureInitialized()
-    val modelId = resolveModelId(request.model?.takeIf { it.isNotBlank() } ?: config.preferredModelId)
+    val modelId = resolveModelId(request.model?.takeIf { it.isNotBlank() } ?: config.preferredModelId, false)
       ?: error("No on-device Xybrid TTS model cached. Download a model ID first.")
     val envelope = if (!request.voiceId.isNullOrBlank()) {
       Envelope.text(request.text, voiceId = request.voiceId!!, speed = request.speed.toDouble())
@@ -120,10 +120,25 @@ class XybridOnDeviceAdapter(
     }
     val audioKind = result.envelope.kind as? XybridEnvelopeKind.Audio
       ?: error("Xybrid model '$modelId' did not return audio output (${result.outputType})")
+    val meta = result.envelope.metadata.associate { it.key to it.value }
+    val rate = requireNotNull(meta["sample_rate"]?.toIntOrNull()) { "Missing audio sample rate" }
+    val channels = meta["channels"]?.toIntOrNull() ?: 1
+    require(channels == 1 && rate in 8000..192000) { "Expected mono speech at a supported sample rate" }
+    val samples = meta["samples"]?.toIntOrNull()
+    val pcm = when {
+      samples != null && samples > 0 && audioKind.bytes.size.toLong() == 4L * samples -> {
+        val src = java.nio.ByteBuffer.wrap(audioKind.bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val out = java.nio.ByteBuffer.allocate(samples * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(samples) { out.putShort((src.float.coerceIn(-1f, 1f) * 32767).toInt().toShort()) }
+        out.array()
+      }
+      else -> audioKind.bytes
+    }
+    require(pcm.isNotEmpty() && pcm.size % 2 == 0) { "Invalid speech samples" }
     AudioPayload(
-      bytes = audioKind.bytes,
+      bytes = pcm,
       mimeType = "audio/pcm",
-      sampleRateHz = 24_000,
+      sampleRateHz = rate,
       provider = kind,
       voiceId = request.voiceId,
     )
@@ -138,8 +153,11 @@ class XybridOnDeviceAdapter(
     model: String?,
   ): TranscriptResult = withContext(Dispatchers.IO) {
     ensureInitialized()
-    val modelId = resolveModelId(model?.takeIf { it.isNotBlank() } ?: config.preferredModelId)
+    val modelId = resolveModelId(model?.takeIf { it.isNotBlank() } ?: config.transcriptionModelId, true)
       ?: error("No on-device Xybrid ASR model cached. Download a model ID first.")
+    require(mimeType.contains("wav") && audioBytes.size > 44 && audioBytes.decodeToString(0, 4) == "RIFF") {
+      "Xybrid Whisper requires WAV audio"
+    }
     val envelope = Envelope.audio(bytes = audioBytes, sampleRate = 16000u, channels = 1u)
     val result = Xybrid.model(modelId).load().use { loaded ->
       loaded.run(envelope)
@@ -153,11 +171,14 @@ class XybridOnDeviceAdapter(
     )
   }
 
-  private suspend fun resolveModelId(preferred: String): String? {
+  private suspend fun resolveModelId(preferred: String, recognition: Boolean): String? {
     val trimmed = preferred.trim()
-    if (trimmed.isNotEmpty() && Xybrid.hasCachedModelDataAsync(trimmed)) {
+    if (trimmed.isNotEmpty()) {
+      require(Xybrid.hasCachedModelDataAsync(trimmed)) { "Download $trimmed first" }
       return trimmed
     }
-    return Xybrid.extractedModelIdsAsync().firstOrNull()
+    val families = if (recognition) listOf("whisper", "asr", "parakeet", "moonshine")
+      else listOf("tts", "phonon", "kokoro", "piper")
+    return Xybrid.extractedModelIdsAsync().firstOrNull { id -> families.any { id.contains(it, true) } }
   }
 }

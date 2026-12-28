@@ -77,10 +77,14 @@ sealed interface ProjectCommand {
 }
 
 @Serializable
+enum class HistoryAction { APPLY, UNDO, REDO }
+
+@Serializable
 data class CommandLogEntry(
   val resultingRevision: Long,
   val origin: String,
   val commands: List<ProjectCommand>,
+  val action: HistoryAction = HistoryAction.APPLY,
 )
 
 @Serializable

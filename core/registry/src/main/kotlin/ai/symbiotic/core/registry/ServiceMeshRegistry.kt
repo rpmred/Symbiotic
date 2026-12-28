@@ -53,7 +53,7 @@ object ServiceMeshDefaults {
         kind = kind,
         reachability = reachability,
         summary = if (reachability == ServiceReachability.RESEARCH_PENDING) {
-          "Upstream repo has paper/README only; inference weights not yet released"
+          "Configure a custom worker for live video filters. StreamingSwap weights are not bundled."
         } else {
           "Not probed yet"
         },
@@ -86,6 +86,9 @@ class ServiceMeshRegistry(
     _configs.value[kind] ?: ServiceMeshDefaults.defaultConfigs()[kind]!!
 
   fun updateConfig(config: ServiceNodeConfig) {
+    if (config != configFor(config.kind)) {
+      _health.update { it + (config.kind to ServiceMeshDefaults.initialHealth().getValue(config.kind)) }
+    }
     _configs.update { current -> current + (config.kind to config) }
   }
 
@@ -94,20 +97,29 @@ class ServiceMeshRegistry(
   }
 
   fun applySharedHost(host: String) {
-    val cleanHost = host.trim()
-      .removePrefix("http://")
-      .removePrefix("https://")
-      .trimEnd('/')
-      .substringBefore(':')
-    if (cleanHost.isEmpty()) return
+    val raw = host.trim().trimEnd('/')
+    val scheme = if (raw.startsWith("https://", true)) "https" else "http"
+    val address = raw.substringAfter("://")
+    val authority = if (address.count { it == ':' } > 1 && !address.startsWith("[")) "[$address]" else address
+    val uri = runCatching { java.net.URI("$scheme://$authority") }.getOrNull()
+    require(uri?.host != null && uri.userInfo == null && uri.path.isEmpty() && uri.query == null && uri.fragment == null) {
+      "Enter a hostname or IP address without a path"
+    }
+    val cleanHost = uri!!.host
+    val previous = _configs.value
     _configs.update { current ->
       current.mapValues { (kind, cfg) ->
         if (kind.defaultPort != null && kind.locality == ai.symbiotic.core.contracts.ExecutionLocality.REMOTE_HOST) {
-          cfg.copy(baseUrl = "http://$cleanHost:${kind.defaultPort}")
+          val endpoint = "$scheme://$cleanHost:${kind.defaultPort}"
+          cfg.copy(baseUrl = endpoint, authToken = if (endpoint == cfg.baseUrl) cfg.authToken else "")
         } else {
           cfg
         }
       }
+    }
+    val defaults = ServiceMeshDefaults.initialHealth()
+    _health.update { current ->
+      current.mapValues { (kind, prior) -> if (previous[kind] == configFor(kind)) prior else defaults.getValue(kind) }
     }
   }
 
@@ -124,7 +136,9 @@ class ServiceMeshRegistry(
         errorDetail = "No adapter registered for ${kind.displayName}",
       )
     val config = configFor(kind)
+    if (!config.enabled) return _health.value.getValue(kind)
     val result = adapter.probe(config)
+    if (configFor(kind) != config) return _health.value.getValue(kind)
     _health.update { current -> current + (kind to result) }
     return result
   }
@@ -164,10 +178,12 @@ class SymbioticOrchestrator(
 
     return when (policy) {
       RoutingPolicy.HOST_ONLY -> {
+        check(voiceboxCfg.enabled) { "Voicebox is disabled" }
         requireNotNull(voiceboxAdapter) { "Voicebox adapter not registered" }
         voiceboxAdapter.synthesize(voiceboxCfg, request)
       }
       RoutingPolicy.ON_DEVICE_ONLY -> {
+        check(xybridCfg.enabled) { "Xybrid is disabled" }
         requireNotNull(xybridAdapter) { "Xybrid on-device adapter not registered" }
         xybridAdapter.synthesize(xybridCfg, request)
       }
@@ -177,9 +193,10 @@ class SymbioticOrchestrator(
         } else {
           null
         }
+        if (primaryError is kotlinx.coroutines.CancellationException) throw primaryError
         val xybridHealth = registry.health.value[ServiceKind.XYBRID]
         if (xybridAdapter != null && xybridCfg.enabled && xybridHealth?.reachability == ServiceReachability.ON_DEVICE_READY) {
-          xybridAdapter.synthesize(xybridCfg, request)
+          xybridAdapter.synthesize(xybridCfg, request.copy(voiceId = null, model = null))
         } else {
           throw primaryError ?: IllegalStateException("Neither Voicebox host nor on-device Xybrid is ready")
         }
@@ -200,10 +217,12 @@ class SymbioticOrchestrator(
 
     return when (policy) {
       RoutingPolicy.HOST_ONLY -> {
+        check(voiceboxCfg.enabled) { "Voicebox is disabled" }
         requireNotNull(voiceboxAdapter) { "Voicebox adapter not registered" }
         voiceboxAdapter.transcribe(voiceboxCfg, audioBytes, fileName = fileName, language = language)
       }
       RoutingPolicy.ON_DEVICE_ONLY -> {
+        check(xybridCfg.enabled) { "Xybrid is disabled" }
         requireNotNull(xybridAdapter) { "Xybrid on-device adapter not registered" }
         xybridAdapter.transcribe(xybridCfg, audioBytes, fileName = fileName, language = language)
       }
@@ -215,6 +234,7 @@ class SymbioticOrchestrator(
         } else {
           null
         }
+        if (primaryError is kotlinx.coroutines.CancellationException) throw primaryError
         val xybridHealth = registry.health.value[ServiceKind.XYBRID]
         if (xybridAdapter != null && xybridCfg.enabled && xybridHealth?.reachability == ServiceReachability.ON_DEVICE_READY) {
           xybridAdapter.transcribe(xybridCfg, audioBytes, fileName = fileName, language = language)

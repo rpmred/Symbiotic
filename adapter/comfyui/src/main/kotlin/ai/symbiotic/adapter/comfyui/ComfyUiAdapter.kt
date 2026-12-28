@@ -62,7 +62,7 @@ class ComfyUiAdapter(
 
     return runCatching {
       val (latencyMs, resp) = measureLatencyMs {
-        httpClient.get(EndpointUrls.joinPath(base, "/system_stats")) {
+        httpClient.get(EndpointUrls.joinPath(base, "/api/system_stats")) {
           EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
         }
       }
@@ -126,7 +126,7 @@ class ComfyUiAdapter(
   override suspend fun queueStatus(config: ServiceNodeConfig): MediaQueueStatus {
     val base = EndpointUrls.normalizeBaseUrl(config.baseUrl)
     require(base.isNotEmpty()) { "ComfyUI base URL is not configured" }
-    val resp = httpClient.get(EndpointUrls.joinPath(base, "/queue")) {
+    val resp = httpClient.get(EndpointUrls.joinPath(base, "/api/queue")) {
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
     }
     if (!resp.status.isSuccess()) {
@@ -153,7 +153,7 @@ class ComfyUiAdapter(
       put("client_id", clientId)
     }
 
-    val resp = httpClient.post(EndpointUrls.joinPath(base, "/prompt")) {
+    val resp = httpClient.post(EndpointUrls.joinPath(base, "/api/prompt")) {
       contentType(ContentType.Application.Json)
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
       setBody(requestBody.toString())
@@ -175,7 +175,7 @@ class ComfyUiAdapter(
   ): List<MediaOutputRef> {
     val base = EndpointUrls.normalizeBaseUrl(config.baseUrl)
     require(base.isNotEmpty()) { "ComfyUI base URL is not configured" }
-    val resp = httpClient.get(EndpointUrls.joinPath(base, "/history/${promptId.encodeURLParameter()}")) {
+    val resp = httpClient.get(EndpointUrls.joinPath(base, "/api/history/${promptId.encodeURLParameter()}")) {
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
     }
     if (!resp.status.isSuccess()) {
@@ -183,6 +183,10 @@ class ComfyUiAdapter(
     }
     val root = SymbioticJson.instance.parseToJsonElement(resp.bodyAsText()).jsonObject
     val entry = root[promptId]?.jsonObject ?: return emptyList()
+    val status = entry["status"] as? JsonObject
+    check(status?.get("status_str")?.jsonPrimitive?.contentOrNull != "error") {
+      "ComfyUI execution failed: ${status?.get("messages").toString().take(400)}"
+    }
     val outputs = entry["outputs"]?.jsonObject ?: return emptyList()
     val refs = mutableListOf<MediaOutputRef>()
     outputs.values.forEach { nodeOut ->
@@ -206,7 +210,8 @@ class ComfyUiAdapter(
   }
 
   override suspend fun fetchAssetBytes(config: ServiceNodeConfig, ref: MediaOutputRef): ByteArray {
-    val resp = httpClient.get(ref.viewUrl) {
+    val endpoint = buildViewUrl(EndpointUrls.normalizeBaseUrl(config.baseUrl), ref.filename, ref.subfolder, ref.type)
+    val resp = httpClient.get(endpoint) {
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
     }
     if (!resp.status.isSuccess()) {
@@ -223,7 +228,7 @@ class ComfyUiAdapter(
     val base = EndpointUrls.normalizeBaseUrl(config.baseUrl)
     require(base.isNotEmpty()) { "ComfyUI base URL is not configured" }
     val resp = httpClient.submitFormWithBinaryData(
-      url = EndpointUrls.joinPath(base, "/upload/image"),
+      url = EndpointUrls.joinPath(base, "/api/upload/image"),
       formData = formData {
         append(
           key = "image",
@@ -257,7 +262,7 @@ class ComfyUiAdapter(
   override suspend fun interrupt(config: ServiceNodeConfig) {
     val base = EndpointUrls.normalizeBaseUrl(config.baseUrl)
     require(base.isNotEmpty()) { "ComfyUI base URL is not configured" }
-    val resp = httpClient.post(EndpointUrls.joinPath(base, "/interrupt")) {
+    val resp = httpClient.post(EndpointUrls.joinPath(base, "/api/interrupt")) {
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
     }
     if (!resp.status.isSuccess()) {
@@ -310,9 +315,22 @@ class ComfyUiAdapter(
 
   private fun buildViewUrl(base: String, filename: String, subfolder: String, type: String): String =
     buildString {
-      append(EndpointUrls.joinPath(base, "/view"))
+      append(EndpointUrls.joinPath(base, "/api/view"))
       append("?filename=").append(filename.encodeURLParameter())
       if (subfolder.isNotEmpty()) append("&subfolder=").append(subfolder.encodeURLParameter())
       append("&type=").append(type.encodeURLParameter())
     }
 }
+
+suspend fun MediaGraphCapability.awaitOutputs(
+  config: ServiceNodeConfig,
+  promptId: String,
+  timeoutMs: Long = 900_000,
+): List<MediaOutputRef> = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+  var outputs = fetchHistoryOutputs(config, promptId)
+  while (outputs.isEmpty()) {
+    kotlinx.coroutines.delay(1500)
+    outputs = fetchHistoryOutputs(config, promptId)
+  }
+  outputs
+} ?: error("No saved outputs yet. Reload the job history or check the workflow's save nodes.")

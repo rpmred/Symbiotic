@@ -37,7 +37,9 @@ class ProjectStore(
     commands: List<ProjectCommand>,
     baseRevision: Long,
     origin: String = "ui",
-  ): DispatchResult = mutex.withLock {
+  ): DispatchResult = mutex.withLock { applyLocked(commands, baseRevision, origin) }
+
+  private fun applyLocked(commands: List<ProjectCommand>, baseRevision: Long, origin: String): DispatchResult {
     val current = _project.value
     if (baseRevision != current.revision) {
       return DispatchResult.Rejected(
@@ -55,7 +57,7 @@ class ProjectStore(
     val next = applied.copy(revision = current.revision + 1L)
     undoStack.addLast(current)
     redoStack.clear()
-    logEntries.add(CommandLogEntry(resultingRevision = next.revision, origin = origin, commands = commands))
+    logEntries.add(CommandLogEntry(resultingRevision = next.revision, origin = origin, commands = commands.toList()))
     _project.value = next
     return DispatchResult.Applied(next)
   }
@@ -77,13 +79,16 @@ class ProjectStore(
     if (commands.isEmpty()) {
       return Result.failure(IllegalArgumentException("AI batch must contain at least one command"))
     }
+    if (id.isBlank() || _pendingChanges.value.any { it.id == id }) {
+      return Result.failure(IllegalArgumentException("Missing or duplicate batch id"))
+    }
     val previewAfter = applyBatchPure(current, commands).getOrElse { return Result.failure(it) }
     val batch = PendingChangeBatch(
       id = id,
       origin = origin,
       summary = summary,
       baseRevision = baseRevision,
-      commands = commands,
+      commands = commands.toList(),
       beforeProject = current,
       afterProject = previewAfter.copy(revision = current.revision + 1L),
     )
@@ -92,10 +97,10 @@ class ProjectStore(
   }
 
   /** Accepts a pending AI batch atomically as one undo step. */
-  suspend fun keepPendingBatch(batchId: String): DispatchResult {
+  suspend fun keepPendingBatch(batchId: String): DispatchResult = mutex.withLock {
     val batch = _pendingChanges.value.firstOrNull { it.id == batchId && it.status == PendingChangeStatus.PENDING }
       ?: return DispatchResult.Rejected("Pending batch '$batchId' not found")
-    val result = dispatch(batch.commands, baseRevision = batch.baseRevision, origin = batch.origin)
+    val result = applyLocked(batch.commands, baseRevision = batch.baseRevision, origin = batch.origin)
     if (result is DispatchResult.Applied) {
       _pendingChanges.value = _pendingChanges.value.map {
         if (it.id == batchId) it.copy(status = PendingChangeStatus.KEPT) else it
@@ -114,30 +119,38 @@ class ProjectStore(
     }
   }
 
-  suspend fun undo(): Project? = mutex.withLock {
-    val previous = undoStack.removeLastOrNull() ?: return null
-    redoStack.addLast(_project.value)
-    _project.value = previous
-    previous
-  }
+  suspend fun undo(): Project? = mutex.withLock { move(undoStack, redoStack, HistoryAction.UNDO) }
 
-  suspend fun redo(): Project? = mutex.withLock {
-    val next = redoStack.removeLastOrNull() ?: return null
-    undoStack.addLast(_project.value)
+  suspend fun redo(): Project? = mutex.withLock { move(redoStack, undoStack, HistoryAction.REDO) }
+
+  // Content can go back in time. A commit number must never be reused by a new branch.
+  private fun move(from: ArrayDeque<Project>, to: ArrayDeque<Project>, action: HistoryAction): Project? {
+    val snapshot = from.removeLastOrNull() ?: return null
+    val current = _project.value
+    to.addLast(current)
+    val next = snapshot.copy(revision = current.revision + 1)
+    logEntries.add(CommandLogEntry(next.revision, "history", emptyList(), action))
     _project.value = next
-    next
+    return next
   }
 
   companion object {
-    /** Rebuilds the exact [Project] state deterministically by replaying [log] from [initial]. */
-    fun replay(initial: Project, log: List<CommandLogEntry>): Project {
-      var state = initial
+    fun restore(initial: Project, log: List<CommandLogEntry>): ProjectStore {
+      val store = ProjectStore(initial)
       for (entry in log) {
-        val next = applyBatchPure(state, entry.commands).getOrThrow()
-        state = next.copy(revision = entry.resultingRevision)
+        require(entry.resultingRevision == store.project.value.revision + 1)
+        when (entry.action) {
+          HistoryAction.APPLY -> require(
+            store.applyLocked(entry.commands, store.project.value.revision, entry.origin) is DispatchResult.Applied,
+          )
+          HistoryAction.UNDO -> requireNotNull(store.move(store.undoStack, store.redoStack, entry.action))
+          HistoryAction.REDO -> requireNotNull(store.move(store.redoStack, store.undoStack, entry.action))
+        }
       }
-      return state
+      return store
     }
+
+    fun replay(initial: Project, log: List<CommandLogEntry>): Project = restore(initial, log).project.value
 
     fun applyBatchPure(start: Project, commands: List<ProjectCommand>): Result<Project> = runCatching {
       var state = start

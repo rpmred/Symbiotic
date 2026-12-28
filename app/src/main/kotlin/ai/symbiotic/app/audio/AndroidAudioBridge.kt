@@ -25,10 +25,11 @@ import kotlinx.coroutines.withContext
 class AndroidAudioBridge(
   private val appContext: Context,
 ) {
+  private var pcmPlayer: AudioTrack? = null
   private var activePlayer: MediaPlayer? = null
   private var activeRecorder: AudioRecord? = null
   private var recordingJob: Job? = null
-  private val pcmBuffer = ByteArrayOutputStream()
+  private var pcmBuffer = ByteArrayOutputStream()
 
   @SuppressLint("MissingPermission")
   fun startRecording(scope: CoroutineScope, sampleRateHz: Int = 16_000) {
@@ -45,23 +46,24 @@ class AndroidAudioBridge(
       audioFormat,
       minBuffer * 2,
     )
-    check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-      "AudioRecord failed to initialize. Confirm RECORD_AUDIO permission is granted."
+    try {
+      check(recorder.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord failed to initialize" }
+      recorder.startRecording()
+      check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Cannot start microphone" }
+    } catch (failure: Exception) {
+      recorder.release()
+      throw failure
     }
-
-    pcmBuffer.reset()
+    val buffer = ByteArrayOutputStream()
+    pcmBuffer = buffer
     activeRecorder = recorder
-    recorder.startRecording()
 
     recordingJob = scope.launch(Dispatchers.IO) {
       val chunk = ByteArray(minBuffer)
       while (isActive) {
         val read = recorder.read(chunk, 0, chunk.size)
-        if (read > 0) {
-          synchronized(pcmBuffer) {
-            pcmBuffer.write(chunk, 0, read)
-          }
-        }
+        if (read <= 0) break
+        if (isActive) buffer.write(chunk, 0, read)
       }
     }
   }
@@ -74,8 +76,8 @@ class AndroidAudioBridge(
       try { rec.release() } catch (_: Throwable) {}
     }
     activeRecorder = null
-    val rawPcm = synchronized(pcmBuffer) { pcmBuffer.toByteArray() }
-    pcmBuffer.reset()
+    val rawPcm = pcmBuffer.toByteArray()
+    pcmBuffer = ByteArrayOutputStream()
     if (rawPcm.isEmpty()) return ByteArray(0)
     return wrapPcm16AsWav(rawPcm, sampleRateHz = sampleRateHz, channels = 1)
   }
@@ -131,11 +133,24 @@ class AndroidAudioBridge(
       .setBufferSizeInBytes(pcmBytes.size.coerceAtLeast(4096))
       .setTransferMode(AudioTrack.MODE_STATIC)
       .build()
+    pcmPlayer = track
+    track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
+      override fun onMarkerReached(completed: AudioTrack) {
+        if (pcmPlayer === completed) {
+          pcmPlayer = null
+          completed.release()
+        }
+      }
+      override fun onPeriodicNotification(track: AudioTrack) {}
+    }, android.os.Handler(android.os.Looper.getMainLooper()))
+    track.notificationMarkerPosition = pcmBytes.size / 2
     track.write(pcmBytes, 0, pcmBytes.size)
     track.play()
   }
 
   fun stopPlayback() {
+    pcmPlayer?.release()
+    pcmPlayer = null
     activePlayer?.let { mp ->
       try { mp.stop() } catch (_: Throwable) {}
       try { mp.release() } catch (_: Throwable) {}

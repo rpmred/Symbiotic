@@ -1,0 +1,272 @@
+diff --git a/androidApp/src/main/kotlin/ai/cut/chemist/JobExecutorWorker.kt b/androidApp/src/main/kotlin/ai/cut/chemist/JobExecutorWorker.kt
+index 6dd631c..52d80c5 100644
+--- a/androidApp/src/main/kotlin/ai/cut/chemist/JobExecutorWorker.kt
++++ b/androidApp/src/main/kotlin/ai/cut/chemist/JobExecutorWorker.kt
+@@ -55,11 +55,11 @@ class JobExecutorWorker(context: Context, params: WorkerParameters) : CoroutineW
+         val active = installCutchemist(applicationContext).runnableJobCount
+         val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
+             .setSmallIcon(android.R.drawable.stat_notify_sync)
+-            .setContentTitle("Cutchemist")
++            .setContentTitle("Symbiotic")
+             .setContentText("Running $active job${if (active == 1) "" else "s"}")
+             .setOngoing(true)
+             .build()
+-        return if (foregroundServiceTypesSupported()) {
++        return if (android.os.Build.VERSION.SDK_INT >= 29) {
+             ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+         } else {
+             ForegroundInfo(NOTIFICATION_ID, notification)
+diff --git a/core-contract/src/commonMain/kotlin/ai/cut/chemist/contract/Jobs.kt b/core-contract/src/commonMain/kotlin/ai/cut/chemist/contract/Jobs.kt
+index bc20786..eb29afe 100644
+--- a/core-contract/src/commonMain/kotlin/ai/cut/chemist/contract/Jobs.kt
++++ b/core-contract/src/commonMain/kotlin/ai/cut/chemist/contract/Jobs.kt
+@@ -260,6 +260,7 @@ data class Job(
+     val origin: JobOrigin,
+     val targetPeerId: String? = null,
+     val parentJobId: String? = null,
++    val runnerPreference: TaskPreference? = null,
+     val task: TaskSpec,
+     val state: JobState,
+     val progressFraction: Float? = null,
+@@ -287,6 +288,7 @@ data class JobRequest(
+     val preferredPlacement: Placement = Placement.LOCAL,
+     val targetPeerId: String? = null,
+     val parentJobId: String? = null,
++    val runnerPreference: TaskPreference? = null,
+     /** Preserves requester identity when a paired peer submits a PEER_REQUEST job. */
+     val sourceDeviceId: String? = null,
+     val sourceDeviceName: String? = null,
+diff --git a/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/FileJobStore.kt b/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/FileJobStore.kt
+index b82091f..8c83d4f 100644
+--- a/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/FileJobStore.kt
++++ b/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/FileJobStore.kt
+@@ -60,7 +60,12 @@ class FileJobStore(
+         ),
+     ) {
+         mutex.withLock {
+-            state.value.firstOrNull { it.requestId == request.requestId }?.let { return@withLock it }
++            state.value.firstOrNull { it.requestId == request.requestId }?.let {
++                require(it.task == request.task && it.runnerPreference == request.runnerPreference) {
++                    "Request id already used for a different task or provider"
++                }
++                return@withLock it
++            }
+             LabTrace.withContext(Dispatchers.IO) {
+                 val jobId = Uuid.random().toString()
+                 val dir = Path(root, jobId)
+@@ -82,6 +87,7 @@ class FileJobStore(
+                         targetPeerId = request.targetPeerId,
+                         parentJobId = request.parentJobId,
+                         task = request.task,
++                        runnerPreference = request.runnerPreference,
+                         state = JobState.CAPTURED,
+                         inputs = request.inputs + copied,
+                     )
+diff --git a/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/JobExecutor.kt b/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/JobExecutor.kt
+index 6a8e996..5b4a9f9 100644
+--- a/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/JobExecutor.kt
++++ b/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/jobs/JobExecutor.kt
+@@ -92,6 +92,8 @@ class JobExecutor(
+     private val stages = StageExecutor(pool, artifactRoot)
+     private val lanes = mutableMapOf<String, CoroutineDispatcher>()
+     private val laneMutex = Mutex()
++    // limitedParallelism alone releases a permit at suspension, while native memory stays resident.
++    private val heavy = Mutex()
+     private val running = mutableMapOf<String, CoroutineJob>()
+     // Whether a person can see the app. Runners that serve only a visible app (AICore) answer
+     // BACKGROUND_USE_BLOCKED otherwise; their jobs wait in QUEUED_LOCAL until this turns true.
+@@ -110,7 +112,7 @@ class JobExecutor(
+     /** Releases loaded native models asynchronously inside the single executor scope (e.g. on memory trim). */
+     fun releaseRuntimesAsync() {
+         scope.launch {
+-            runCatching { pool.releaseAll() }
++            runCatching { heavy.withLock { pool.releaseAll() } }
+                 .onFailure { LabLog.w("JobExecutor", "Failed to release runtimes on memory trim", emptyMap(), it) }
+         }
+     }
+@@ -137,7 +139,7 @@ class JobExecutor(
+     /** Runs live (camera) work on [lane] so it competes for the same lanes as jobs (I8). */
+     suspend fun <T> runLive(lane: String, block: suspend () -> T): T =
+         LabTrace.span("JobExecutor", "runLive", mapOf("lane" to lane)) {
+-            LabTrace.withContext(lane(lane)) { block() }
++            LabTrace.withContext(lane(lane)) { if (lane == "heavy-ml") heavy.withLock { block() } else block() }
+         }
+ 
+     override fun close() {
+@@ -175,7 +177,9 @@ class JobExecutor(
+             JobState.QUEUED_LOCAL ->
+                 if (job.jobId in waitingForForeground.value && !foreground.value) Unit
+                 else if (waitingForInstall.value.values.any { job.jobId in it }) Unit
+-                else launchIfIdle(job.jobId, lane(laneOf(job.task))) { run(job) }
++                else launchIfIdle(job.jobId, lane(laneOf(job.task))) {
++                    if (laneOf(job.task) == "heavy-ml") heavy.withLock { run(job) } else run(job)
++                }
+             in REMOTE_STATES -> if (job.placement == Placement.PEER && peers != null) {
+                 launchIfIdle(job.jobId, Dispatchers.IO) {
+                     try {
+@@ -223,12 +227,15 @@ class JobExecutor(
+             transitionQuietly(job.jobId, JobState.CAPTURED, JobState.QUEUED_LOCAL)
+             return@span
+         }
++        if (job.targetPeerId.isNullOrBlank() || (job.task as? TaskSpec.MultimodalLlm)?.privacyLocalOnly == true) {
++            transitionQuietly(job.jobId, JobState.CAPTURED, JobState.FAILED,
++                JobPatch(error = JobError("PEER_FORBIDDEN", "A permitted, named peer is required", false)))
++            return@span
++        }
+         val peerId = peers?.choosePeer(job.targetPeerId)
+-        if (peerId == null) {
+-            transitionQuietly(
+-                job.jobId, JobState.CAPTURED, JobState.QUEUED_LOCAL,
+-                JobPatch(placement = Placement.LOCAL, progressMessage = "No computer paired; running on this device"),
+-            )
++        if (peerId != job.targetPeerId) {
++            transitionQuietly(job.jobId, JobState.CAPTURED, JobState.FAILED,
++                JobPatch(error = JobError("PEER_UNAVAILABLE", "Selected computer is not paired", true)))
+         } else {
+             transitionQuietly(
+                 job.jobId, JobState.CAPTURED, JobState.UPLOADING,
+@@ -378,10 +385,8 @@ class JobExecutor(
+                 if (it.benchmark == null) it.copy(benchmark = result.benchmark) else it
+             }
+             is StageResult.Failure -> throw TaskFailedException(JobError(result.code, result.message, false))
+-            // A job that needs a bigger device goes to the paired computer when there is one; with no
+-            // peer it fails with the stage's typed reason (PLAN §E1b, §E10).
+-            is StageResult.RequiresOffload -> peers?.choosePeer(job.targetPeerId)?.let { throw PeerHandoff(it, result.reason) }
+-                ?: throw TaskFailedException(
++            // Local work stays local. The consumer may submit a separate, explicitly scoped peer request.
++            is StageResult.RequiresOffload -> throw TaskFailedException(
+                 JobError(
+                     result.code() ?: "NEEDS_MODEL_OR_PEER",
+                     // Only a coded reason ("CODE: message") loses its prefix; an uncoded one is kept whole.
+@@ -647,7 +652,7 @@ class JobExecutor(
+     private fun laneOf(task: TaskSpec): String = when (task) {
+         is TaskSpec.InstallModelSet -> "io-download"
+         is TaskSpec.TalkingHead, is TaskSpec.VoiceClone, is TaskSpec.MultimodalLlm,
+-        is TaskSpec.ImageGen, is TaskSpec.VideoGen -> "heavy-ml"
++        is TaskSpec.ImageGen, is TaskSpec.VideoGen, is TaskSpec.AudioTransform, is TaskSpec.QualityMatrix -> "heavy-ml"
+         else -> task.kind
+     }
+ }
+diff --git a/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/runners/TaskPreferenceStore.kt b/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/runners/TaskPreferenceStore.kt
+index 6b21519..11592d0 100644
+--- a/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/runners/TaskPreferenceStore.kt
++++ b/core-runtime/src/commonMain/kotlin/ai/cut/chemist/runtime/runners/TaskPreferenceStore.kt
+@@ -126,6 +126,12 @@ fun chooseRunner(
+             RunnerChoice.Blocked(JobError(code, message, recoverable = false, suggestedAction = RunnerErrorCodes.CHOOSE_ANOTHER_MODEL))
+         val result = results.firstOrNull { it.id == preference.runnerId && it.manifest.task == task }
+             ?: return blocked(RunnerErrorCodes.PREFERRED_RUNNER_NOT_READY, "Preferred runner ${preference.runnerId} has no manifest for $task here")
++        if (isCloudLlm(result) && (privacyLocalOnly || !preferences.allowCloudFallback)) {
++            return blocked("CLOUD_DISABLED", "Cloud execution is disabled for this request")
++        }
++        if (!foreground && result.manifest.requiresForeground) {
++            return blocked(RunnerErrorCodes.BACKGROUND_USE_BLOCKED, "This runner requires the foreground")
++        }
+         val status = result.status
+         if (status is RunnerStatus.Unavailable && status.installModelSet != null) {
+             return RunnerChoice.Blocked(missingModels(result.id, status))
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 8097f57..44ec1c0 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -4,7 +4,7 @@ litert = "2.5.0"
+ litertlm = "0.21.0"
+ onnxruntime = "1.26.0"
+ mediaPipe = "1.4.0"
+-agp = "9.3.1"
++agp = "9.5.3"
+ android-compileSdk = "37"
+ android-compileSdkMinor = "1"
+ android-minSdk = "28"
+diff --git a/shared/src/commonMain/kotlin/ai/cut/chemist/ProbedTaskModels.kt b/shared/src/commonMain/kotlin/ai/cut/chemist/ProbedTaskModels.kt
+index d7bba3c..12e452c 100644
+--- a/shared/src/commonMain/kotlin/ai/cut/chemist/ProbedTaskModels.kt
++++ b/shared/src/commonMain/kotlin/ai/cut/chemist/ProbedTaskModels.kt
+@@ -19,7 +19,7 @@ import ai.cut.chemist.runtime.runners.MODEL_ROLE
+ import ai.cut.chemist.runtime.runners.RunnerAdapters
+ import ai.cut.chemist.runtime.runners.RunnerChoice
+ import ai.cut.chemist.runtime.runners.RunnerProbe
+-import ai.cut.chemist.runtime.runners.TaskPreferenceStore
++import ai.cut.chemist.contract.TaskPreferences
+ import ai.cut.chemist.runtime.runners.chooseRunner
+ import ai.cut.chemist.runtime.runners.chooseRunnerCandidates
+ 
+@@ -31,7 +31,7 @@ import ai.cut.chemist.runtime.runners.chooseRunnerCandidates
+  */
+ internal class ProbedTaskModels(
+     private val probe: RunnerProbe,
+-    private val preferences: TaskPreferenceStore,
++    private val preferences: TaskPreferences,
+     private val store: ModelStore,
+ ) : TaskModels {
+     override suspend fun blocked(task: TaskSpec): JobError? = blocked(task, foreground = true)
+@@ -49,7 +49,7 @@ internal class ProbedTaskModels(
+         chooseRunnerCandidates(
+             task = RunnerTask.MULTIMODAL_LLM,
+             need = needs(task),
+-            preferences = preferences.load(),
++            preferences = preferences,
+             results = probe.current(),
+             probe = probe,
+             foreground = foreground,
+@@ -117,7 +117,7 @@ internal class ProbedTaskModels(
+ 
+     private suspend fun embedRunners(task: RunnerTask): List<RunnerDescriptor> {
+         val results = probe.current()
+-        val pref = preferences.load().byTask[task]
++        val pref = preferences.byTask[task]
+         return results
+             .filter { it.manifest.task == task && it.isReady && (pref == null || it.id == pref.runnerId) }
+             .mapNotNull { result -> descriptor(result, pref?.takeIf { it.runnerId == result.id }?.modelSetId) }
+@@ -179,7 +179,7 @@ internal class ProbedTaskModels(
+         foreground: Boolean = true,
+         privacyLocalOnly: Boolean = false,
+     ): RunnerChoice =
+-        chooseRunner(task, need, preferences.load(), probe.current(), probe, foreground, privacyLocalOnly)
++        chooseRunner(task, need, preferences, probe.current(), probe, foreground, privacyLocalOnly)
+ 
+     private fun needs(task: TaskSpec): Set<Modality> = when (task) {
+         is TaskSpec.MultimodalLlm -> buildSet {
+diff --git a/shared/src/commonMain/kotlin/ai/cut/chemist/ProcessGraph.kt b/shared/src/commonMain/kotlin/ai/cut/chemist/ProcessGraph.kt
+index 15a08e9..05b5df1 100644
+--- a/shared/src/commonMain/kotlin/ai/cut/chemist/ProcessGraph.kt
++++ b/shared/src/commonMain/kotlin/ai/cut/chemist/ProcessGraph.kt
+@@ -59,6 +59,7 @@ import ai.cut.chemist.contract.RunnerStatus
+ import ai.cut.chemist.contract.RunnerTask
+ import ai.cut.chemist.contract.TalkingHeadQuality
+ import ai.cut.chemist.contract.TaskPreference
++import ai.cut.chemist.contract.runnerTask
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.first
+ import kotlinx.io.buffered
+@@ -173,6 +174,8 @@ class ProcessGraph internal constructor(
+     fun setForeground(visible: Boolean) = executor.setForeground(visible)
+ 
+     /** Releases cached native inference runtimes under OS memory pressure without creating stray scopes. */
++    suspend fun <T> runLive(lane: String, block: suspend () -> T): T = executor.runLive(lane, block)
++
+     fun releaseRuntimes() = executor.releaseRuntimesAsync()
+ 
+     /** Reads the persisted runner preference for [task], or null when using probe defaults. */
+@@ -323,13 +326,18 @@ internal fun buildProcessGraph(
+                 }
+             }
+         })
+-        add(
++        add(TaskBinder { job, files ->
++            val defaults = preferences.load()
++            val pin = job.runnerPreference
++            val selected = if (pin == null) defaults.byTask else
++                defaults.byTask + (requireNotNull(job.task.runnerTask) to pin)
++            val snapshot = defaults.copy(byTask = selected, allowCloudFallback = false)
+             ExperimentTaskBinder(
+-                models = ProbedTaskModels(runners, preferences, models),
++                models = ProbedTaskModels(runners, snapshot, models),
+                 decodeMediaAudio = decodeMediaAudio,
+                 isForeground = { foregroundState.value },
+-            ),
+-        )
++            ).bind(job, files)
++        })
+         addAll(platformBinders(artifactRoot, models))
+     }
+     val peerSetup = if (peering) {

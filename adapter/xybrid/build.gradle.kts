@@ -27,7 +27,8 @@ kotlin {
 
 dependencies {
   api(project(":core:contracts"))
-  api(libs.xybrid.kotlin)
+  compileOnly(libs.xybrid.kotlin)
+  testImplementation(libs.xybrid.kotlin)
   implementation(libs.kotlinx.coroutines.android)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

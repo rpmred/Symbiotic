@@ -11,6 +11,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 
 object SymbioticJson {
@@ -29,7 +30,9 @@ object SymbioticTransport {
     writeTimeoutSeconds: Long = 120,
   ): OkHttpClient =
     OkHttpClient.Builder()
-      .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+      // Voicebox closes idle HTTP connections after five seconds, often during dictation.
+    .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS))
+    .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
       .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
       .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
       .pingInterval(20, TimeUnit.SECONDS)

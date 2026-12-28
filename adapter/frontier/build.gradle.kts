@@ -14,3 +14,18 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.ktor.client.mock)
 }
+
+if (providers.gradleProperty("symbioticHostProof").orNull == "true") {
+  kotlin.sourceSets.named("test") { kotlin.srcDir("src/integration/kotlin") }
+  dependencies {
+    testImplementation(project(":core:registry"))
+    testImplementation(project(":adapter:opennotebook"))
+    testImplementation(project(":adapter:airi"))
+    testImplementation(project(":adapter:voicebox"))
+  }
+  tasks.test {
+    workingDir = rootProject.projectDir
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+  }
+}

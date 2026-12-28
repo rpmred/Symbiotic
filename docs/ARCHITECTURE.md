@@ -1,95 +1,82 @@
-# Symbiotic Unified Architecture
+# Symbiotic architecture
 
-Symbiotic merges two layers into one minimal, rock-solid Android-first core:
-1. **The 8-Service Local AI Mesh** (`Voicebox`, `Open Notebook`, `ComfyUI`, `AIRI`, `Xybrid`, `Sophon-Realtime`, `LocAvatar`, `StreamingSwap`) via 6 capability contracts and zero-modification adapters.
-2. **The One-Writer Beat Editor & Single-Composition Media3 Engine** (`WeftCut` one-writer + snapshots + roles, `FableCut` sheets + revision-checked patch commands + gesture table, `Scarlet` per-change Before/After Keep/Revise/Reject, and Media3 `1.12.0-rc02` `CompositionPlayer` + `Transformer`).
+**Proposed for review · 27 December 2026**
+Code baseline [32a2bcb](https://github.com/rpmred/Symbiotic/commit/32a2bcb3bf66db1538de0886a9ebd5e4a7f6197e) · [Integration plan and device tests](ANDROID_INFERENCE_INTEGRATION.md)
 
----
+A clean installation on a Pixel or Xiaomi should be able to obtain a compatible model, answer a new prompt offline and switch engines without restarting. An agent, a voice session and an editor job should all submit work through the same typed interface. The user can permit a paired Mac to handle a specific stage that exceeds the phone’s capabilities. No external service is required for the phone baseline.
 
-## 1. Architectural Decision & Empirical Media3 Verdict (Pixel 11 Pro XL · Android 17)
+This document describes the proposed system. The current APK does not meet that acceptance test.
 
-**Decision: Support full Beat Cutaways + PiP B-roll + Music Bed in ONE Media3 `Composition` (`CompositionPlayer` + `Transformer`) with ZERO ExoPlayer fallback, while keeping role-based phone UX (no track headers, 100% clip width).**
+## Where the path breaks today
 
-Why we rejected BOTH the artificial 1-sequence ban AND the ExoPlayer preview fallback after reading Media3 `1.12.0-rc02` source code and running the live hardware spike (`Media3RenderSpikeTest`) on **Pixel 11 Pro XL (Android 17, API 37)**:
+| Boundary | What the baseline does | Change required |
+| --- | --- | --- |
+| [Application startup](../app/src/main/kotlin/ai/symbiotic/app/SymbioticApplication.kt) and [container](../app/src/main/kotlin/ai/symbiotic/app/SymbioticContainer.kt) | Constructs eight concrete adapters. No starter LLM is planned, installed or tested. | Start one inference host and reconcile the on-disk inventory before selecting a model. |
+| [Capability contracts](../core/contracts/src/main/kotlin/ai/symbiotic/core/contracts/CapabilityContracts.kt) and [registry](../core/registry/src/main/kotlin/ai/symbiotic/core/registry/ServiceMeshRegistry.kt) | Service kind identifies a configured adapter. Speech defaults to host first. There is no general text-generation job contract. | Retain endpoint configuration. Resolve typed operations against eligible providers in a single place. |
+| [Mesh consumer](../app/src/main/kotlin/ai/symbiotic/app/ui/mesh/MeshViewModel.kt) and [Xybrid](../adapter/xybrid/src/main/kotlin/ai/symbiotic/adapter/xybrid/XybridOnDeviceAdapter.kt) | Some calls use the orchestrator. Others call adapters directly. Xybrid has manual model loading and speech inference. | Move model acquisition and execution behind the host. Keep protocol-specific calls at the adapter boundary. |
+| [Project store](../core/domain/src/main/kotlin/ai/symbiotic/core/domain/ProjectStore.kt) | Validates command batches in memory. Undo restores old revisions. The app lacks a durable link from inference completion to an edit. | Persist the target revision and receipt, reject stale results and make application idempotent. |
 
-| Claim / Unknown | Source Code + Hardware Finding (Media3 `1.12.0-rc02` on Pixel 11 Pro XL) | Architecture Decision |
-|---|---|---|
-| Multiple audio sequences (Voice + Music Bed) | `DefaultAudioMixer` mixes multiple audio sequences natively in both `CompositionPlayer` and `Transformer`. Verified with 4-beat voice + `GainAudioProcessor` music bed in `fourBeatCutawayAndMusicBedPreviewMatchesExport` (PASS). | **Supported natively** — zero fallback. |
-| Multiple video sequences (PiP B-roll over Anchor) | `MultipleInputVideoGraph.Factory()` + `SymbioticVideoCompositorSettings` (`inputId = 0` top PiP with `alpha = 0f` in gaps, `inputId = 1` primary video) renders identical blended pixels in `CompositionPlayer` and `Transformer`. Verified in `multiSequencePipAndMusicBedPreviewMatchesExportAndSurvivesPostEosReplay` (PASS). | **Supported natively** — zero fallback. |
-| `DefaultVideoCompositor.isInputEnded` EOS bug | Confirmed still present in `1.12.0-rc02` (`DefaultVideoCompositor.java:158,194`). Once EOS fires, reusing the same compositor throws `IllegalStateException`. | Solved in 25 lines via `EndOfInputWatchingVideoGraphFactory` recycling `CompositionPlayer` inside `Media3PreviewEngine`. |
-| Multi-video mid-stream `seekTo` stall | Observed empirically on Pixel 11 Pro XL: raw `CompositionPlayer.seekTo()` across 2-video sequence item boundaries stalled `MultipleInputVideoGraph`. | Solved cleanly in `Media3PreviewEngine.seekTo()` by reloading `CompositionPlayer` at `startPositionMs` when `requiresMultiInputVideoGraph == true`. Verified live seek + EOS replay (PASS). |
-| ExoPlayer + Compose-overlay fallback | Creates a second renderer that diverges from `Transformer` export. Completely unnecessary because `CompositionPlayer` passes preview-vs-export RGB parity for single-video, multi-video PiP, and multi-audio music bed. | **Deleted / banned.** One `Composition` drives both preview and export. |
-| Narrow phone width (360–412 dp) | Track header columns steal 12–31% of screen width. | **Role-based UI (`Anchor`, `B-roll`, `PiP`, `Overlays`, `Music`, `Captions`)** + full-width Clipper sheet with zero track headers. |
+For example, the current speech path is `MeshViewModel → SymbioticOrchestrator.synthesizeSpeech → Voicebox or Xybrid`. Manual downloads go directly from `MeshViewModel` to `XybridOnDeviceAdapter.downloadAndLoadModel`. ComfyUI’s queue belongs to the remote workflow server. Extending the mesh means giving these paths a common admission and lifecycle policy while retaining the existing typed consumers.
 
----
+A successful endpoint probe answers whether a service responds. An installed model requires a verified bundle. A usable provider requires a successful load and inference on the relevant device and build. Record each observation separately.
 
-## 2. Unified End-to-End Data Flow
+## Reuse decision
+
+Use the December 27 *AI Mesh: unified Android inference substrate* survey for execution design. Use *One plan to rule them* for project mutation and rendering. They solve different parts of the same workflow.
+
+Evaluate **Harnex** first as a source of reusable Android admission, job and lifecycle code. Evaluate **EdgeDroid** for the runtime plugin boundary and **PolyEngineInfer** for concrete engine adapters. Use **OnDeviceAi** and **TinyAI** for provisioning and discovery. The [source comparison](ANDROID_INFERENCE_INTEGRATION.md#external-components) identifies what to import, adapt or decline. Reuse upstream libraries and selected code where the interfaces, tests and licenses permit it. No entire application becomes the parent of Symbiotic.
+
+Cutchemist and AiClipStudio are high-level references only. Exclude their code, build logic, patches, generated catalogs, private model URLs and sibling-checkout requirements. The abandoned local integration is outside this proposal and must be removed before the first implementation build. No other app’s private storage is a prerequisite.
+
+## One execution owner
+
+The existing AI Mesh remains the application entry point. Extend its contracts and make the orchestrator a consumer of the selected inference host. The host owns scheduling, provider selection, model lifetime and job history. If a selected upstream component provides one of those functions, it owns that function here. Remove competing call paths as each capability migrates.
 
 ```mermaid
-flowchart TB
-    subgraph Inputs["3 Mutation Inputs -> 1 Writer"]
-        UI["Screen Edits (:app)<br/>Script · Look Layers · Clipper Gestures"]
-        LLM["LLM Command Batches<br/>Open Notebook · AIRI · Xybrid · Sophon"]
-        JOBS["Finished Generation Jobs<br/>Voicebox (voice) · ComfyUI (B-roll/PiP) · LocAvatar (anchor)"]
-    end
-
-    subgraph Domain["Pure JVM Core Domain (:core:domain · zero Android/Media3 imports)"]
-        STORE["ProjectStore (One Writer)<br/>Revision Check · Atomic Batches · Snapshots · Undo/Redo · Command Log"]
-        REVIEW["Scarlet PendingChangeBatch<br/>Before / After · Keep / Revise / Reject"]
-        COMPILE["CompositionCompiler.compile()<br/>Pure CompositionSpec (Primary Video · Optional PiP · Voice · Optional MusicBed)"]
-    end
-
-    subgraph Engine["Isolated Render Engine (:engine:media3 · Media3 1.12.0-rc02)"]
-        BUILD["Media3CompositionBuilder<br/>ONE Media3 Composition"]
-        PREV["Media3PreviewEngine (PreviewEngine)<br/>CompositionPlayer + MultipleInputVideoGraph + EOS/Seek Recycle"]
-        EXP["Media3ExportEngine<br/>Transformer -> H.264 / AAC MP4"]
-    end
-
-    UI --> STORE
-    LLM --> REVIEW
-    REVIEW -->|"Keep (1 undo step)"| STORE
-    JOBS --> STORE
-    STORE --> COMPILE
-    COMPILE --> BUILD
-    BUILD --> PREV
-    BUILD --> EXP
+flowchart TD
+    A[Agents and tests] --> C[Typed mesh client]
+    B[Editor and live sessions] --> C
+    C --> D[Job admission and journal]
+    D --> E[Ready work and resource reservations]
+    F[Verified catalog and device probes] --> E
+    E --> G[Android runtime plugins]
+    E -->|Permitted stage only| H[Paired Mac]
+    G --> I[Validated results and receipts]
+    H --> I
+    I --> J[Requesting consumer]
+    I -->|Proposed edit| K[ProjectStore]
+    K --> L[Composition compiler]
+    L --> M[Media3 preview and export]
 ```
 
----
+| Owner | Responsibilities | Boundary |
+| --- | --- | --- |
+| Mesh client and contracts | Typed operation, input and output schemas, privacy policy, deadline, identity, cancellation and observation | No native handles, private paths or vendor SDK types in callers |
+| Application orchestrator | Chooses the workflow, gathers context and requests approval for edits | No native model loading, queue or independent retry loop |
+| Inference host | Validates requests, journals durable work, resolves dependencies, chooses providers and grants leases | One authority per deployment. The same policy applies to direct, pinned and retried requests. |
+| Model catalog and provisioner | Discovery, pinned bundle metadata, verified installation, update and rollback | One inventory, including explicit entries for system or SDK-managed assets |
+| Runtime plugin | Probe, load, create isolated sessions, execute, stream, cancel, release and report the actual backend | Cannot independently admit more work, send inputs elsewhere or change the selected model |
+| Project domain and Media3 | Validate edits, maintain history, compile the beat document and render it | Model output can propose commands. Only the project writer can accept them. |
 
-## 3. Complete 8-Project Upstream Protocol & Role Matrix
+Start with one in-process host and a test client in the installed Android package. If multiple APKs need a shared inventory, move the same owner behind an authorized, versioned Binder interface. Derive identity from the caller, pass scoped file descriptors for large buffers, and track client death. A library linked independently into several apps would give each app separate storage and scheduling. Keep native workers subordinate to the owner.
 
-| Rollout Phase | Project | Default Port & Transport | Core Upstream Endpoints | Role in Symbiotic `ProjectStore` | Upstream Changes Needed |
-|---|---|---|---|---|---|
-| **Phase 1: Core Triad** | **Voicebox** (`jamiepine/voicebox`) | `:17493` HTTP + Multipart + SSE | `GET /health`, `GET /.well-known/voicebox`, `GET /v1/audio/voices`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `GET /events/speak` | Produces beat `voice: MediaRef` (`SetBeatVoice`) and transcribes dictation | **None** |
-| **Phase 1: Core Triad** | **Open Notebook** (`lfnovo/open-notebook`) | `:5055` HTTP + SSE + Bearer | `GET /health`, `GET /api/config`, `GET /api/capabilities`, `/api/notebooks`, `/api/sources`, `/api/search`, `/api/chat`, `/api/podcasts` | Research knowledge store + LLM command batch generator (`PendingChangeBatch`) | **None** |
-| **Phase 1: Core Triad** | **ComfyUI** (`Comfy-Org/ComfyUI`) | `:8188` HTTP + WebSocket | `GET /system_stats`, `GET /queue`, `POST /prompt`, `GET /history/{id}`, `POST /upload/image`, `GET /view`, `POST /interrupt`, `WS /ws` | Generates beat `cutaways`, `pipClips`, and anchor backdrops (`AddCutaway` / `AddPipClip`) | **None** |
-| **Phase 2: Phone Interface** | **AIRI** (`moeru-ai/airi`) | `:6121` WebSocket | `WS /ws` (`@proj-airi/server-shared` Eventa + SuperJSON) | Live companion voice/text event bus | **None** |
-| **Phase 2: Phone Interface** | **Xybrid** (`xybrid-ai/xybrid`) | In-process Rust + ONNX FFI (`ai.xybrid:xybrid-kotlin:0.23.0`) | `Xybrid.init()`, `extractedModelIdsAsync()`, `Xybrid.model(id).load().run()` | Offline on-device TTS/ASR/LLM when host is unreachable | **None** |
-| **Phase 3: Frontier** | **Sophon-Realtime** (`adventists-ai/sophon-realtime`) | `:8780` Live Gateway WS | `GET /health`, `WS /v1/realtime`, `WS /v1/live/sessions`, `WS /v1/live/frames` | Interruptible full-duplex voice (`mac_v2` MLX ~23 GB or CUDA) | **None** |
-| **Phase 3: Frontier** | **LocAvatar** (`locraftapp/locavatar`) | `:8894` HTTP + WebRTC (`aiortc`) | `GET /api/avatar-live/status`, `POST /api/avatar-live/offer`, `/portrait`, `/engine`, `/voice` | Generates lip-synced `anchor: MediaRef` / live video avatar (`SetBeatAnchor`) | **None** |
-| **Phase 3: Frontier** | **StreamingSwap** (`aim-uofa/StreamingSwap`) | Research / pending code release | Honest `ResearchPending` until weights/inference code ship; custom worker `/health` probe ready | Future `VideoFrameTransformCapability` worker on RTX 4090 | Thin worker wrapper once released |
+## One request from start to finish
 
----
+Take a voice request to rewrite a beat while an export is pending.
 
-## 4. Gradle Module Architecture & Clean Boundaries
+1. The caller submits a typed transcription request with an audio reference, a request ID, a deadline and device-only execution. The mesh records the caller and the beat’s current revision.
+2. The host accepts the request within count and byte limits or returns an explicit overload response. The audio stays in app storage. The job carries a scoped reference.
+3. The resolver filters providers by operation, input type, policy, model revision, actual hardware support and resource needs. Missing weights create one shared installation dependency. Waiting jobs hold no execution memory.
+4. The scheduler reserves resources for the selected transcription engine. The plugin returns a transcript. A text-generation job consumes it and the current script. The caller can observe incremental tokens. Only the validated final result can become a proposed edit.
+5. The writer checks the original project, beat, revision and input digest. If they match, accepting the edit creates one undo step. If the user edited the beat during inference, preserve the result separately. Never overwrite the new text.
+6. The receipt identifies the model digest, runtime build, actual backend, device, attempts, timings and output digest. A replay after process death can recover the result without applying it twice.
 
-| Layer | Module | Dependencies & Boundary Rules |
-|---|---|---|
-| Pure Domain | `:core:domain` | Pure Kotlin JVM (21), `kotlinx-serialization` 1.13, `kotlinx-coroutines` 1.11. **Zero Android or Media3 imports.** Holds `Project`, `Beat`, `ProjectCommand`, `ProjectStore`, `PendingChangeBatch`, `CompositionCompiler`. |
-| Core Contracts | `:core:contracts` | Pure Kotlin JVM (21). 6 capability interfaces (`SpeechSynthesis`, `SpeechRecognition`, `Knowledge`, `MediaGraph`, `RealtimeDuplex`, `VideoAvatar` + `VideoFrameTransform`). |
-| Core Transport | `:core:transport` | Pure Kotlin JVM (21). Ktor 3.6.3 + OkHttp 5.5.1 (HTTP/2, Multipart, SSE, WebSockets). |
-| Core Registry | `:core:registry` | Pure Kotlin JVM (21). Multi-host node configs, live health prober, routing policy, cross-service pipelines (`SymbioticOrchestrator`). |
-| Render Engine | `:engine:media3` | Android library (API `37.2`, `minSdk 29`). Pins Media3 `1.12.0-rc02`. Exposes `PreviewEngine` & `Media3ExportEngine` so Media3 `@ExperimentalApi` stays isolated in one module. |
-| Service Adapters | `:adapter:voicebox`, `:adapter:opennotebook`, `:adapter:comfyui`, `:adapter:airi`, `:adapter:xybrid`, `:adapter:frontier` | Thin wire adapters + Ktor MockEngine unit test suites + real `ai.xybrid:xybrid-kotlin:0.23.0` native ARM64 AAR. |
-| Android App | `:app` | AGP `9.5.3` (built-in Kotlin), Gradle `9.9.4`, Kotlin `2.5.0`, API `37.2`, Compose BOM `2026.12.00`, Navigation 3 `1.2.2`, DataStore `1.3.0`. |
+The system can answer an agent’s text request without creating a project. Tool execution and agent permissions stay with the calling application.
 
----
+## Editing and rendering
 
-## 5. Build Phases & Exit Tests
+Keep the beat list and role-based media references. Audio determines beat duration where available. Cutaways replace picture intervals. A command batch validates and commits as a unit. AI edits enter review before acceptance. Undo and redo must produce fresh, increasing revisions and replay must preserve branching history.
 
-1. **Phase 1 — Media3 Render Spike (PASSED on Pixel 11 Pro XL · Android 17)**: `Media3RenderSpikeTest` verifies 4-beat cutaways + Voice + Music Bed AND 2-video PiP + Voice + Music Bed have RGB pixel parity between `CompositionPlayer` and `Transformer`, live multi-video seek works without stalling, and post-EOS replay works without crashing.
-2. **Phase 2 — One-Writer Document & Store (IMPLEMENTED & UNIT-TESTED)**: `ProjectStoreAndCompilerTest` verifies revision rejection, whole-batch atomicity, command-log deterministic replay, undo/redo, and Scarlet `PendingChangeBatch` atomic keep/undo.
-3. **Phase 3 — Look Surface without Tracks**: Beat rundown strip, role-based layer list (`Anchor`, `B-roll`, `PiP`, `Overlays`, `Music`, `Captions`), same-height sheets so preview never moves, contextual bottom action bar.
-4. **Phase 4 — Full-Width Clipper**: Fixed center playhead, trim grips with haptic ticks, touch gesture constants (9 px slop, 430 ms long press, 320 ms double tap, 46 px edge auto-scroll).
-5. **Phase 5 — Live AI Change Review + Core Triad Generation**: Open Notebook / Voicebox / ComfyUI / LocAvatar jobs dispatch directly to `ProjectStore` and `PendingChangeBatch` (Before / After / Keep / Revise / Reject).
+[CompositionCompiler](../core/domain/src/main/kotlin/ai/symbiotic/core/domain/CompositionCompiler.kt) produces a pure specification. [Media3CompositionBuilder](../engine/media3/src/main/kotlin/ai/symbiotic/engine/media3/Media3CompositionBuilder.kt) supplies the shared render description to preview and export. Keep the existing support for picture-in-picture and a music bed. The original plan limited sequences while preview support was uncertain. The repository records Pixel testing for the expanded cases in [Media3RenderSpikeTest](../engine/media3/src/androidTest/kotlin/ai/symbiotic/engine/media3/Media3RenderSpikeTest.kt). Preserve its seek and end-of-stream regression cases. Repeat frame comparisons on both devices with generated media.
+
+The first delivery needs test access, progress, cancellation and inspectable results. New editor screens and a model storefront can wait.

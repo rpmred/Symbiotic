@@ -131,11 +131,12 @@ enum class ServiceKind(
   STREAMING_SWAP(
     id = "streaming_swap",
     displayName = "StreamingSwap",
-    shortRole = "Real-time video face-swap research",
+    shortRole = "Custom live video transformation",
     phase = RolloutPhase.FRONTIER_EXPERIMENT,
     locality = ExecutionLocality.RESEARCH_PENDING,
     defaultPort = 8900,
     defaultWsPath = "/ws/transform",
+    supportsBearerAuth = true,
     capabilities = setOf(CapabilityKind.VIDEO_FRAME_TRANSFORM),
     upstreamRepo = "https://github.com/aim-uofa/StreamingSwap",
     hardwareNote = "RTX 4090 (~20 fps); upstream repository currently contains paper/README only",
@@ -149,6 +150,7 @@ data class ServiceNodeConfig(
   val authToken: String = "",
   val enabled: Boolean = true,
   val preferredModelId: String = "",
+  val transcriptionModelId: String = "",
 )
 
 @Serializable

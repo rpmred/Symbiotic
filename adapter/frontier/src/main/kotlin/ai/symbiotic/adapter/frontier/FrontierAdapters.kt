@@ -16,6 +16,8 @@ import ai.symbiotic.core.transport.SymbioticJson
 import ai.symbiotic.core.transport.measureLatencyMs
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.websocket.readBytes
+import kotlinx.coroutines.withTimeout
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.client.request.get
@@ -42,7 +44,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
@@ -108,6 +109,7 @@ class SophonRealtimeAdapter(
     val ws = httpClient.webSocketSession(urlString = wsUrl) {
       EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
     }
+    ws.send(Frame.Text("""{"type":"session.update","session":{"type":"realtime","audio":{"input":{"format":{"type":"audio/pcm","rate":24000}},"output":{"format":{"type":"audio/pcm","rate":24000}}}}}"""))
     return SophonDuplexSession(wsUrl, ws)
   }
 
@@ -117,54 +119,43 @@ class SophonRealtimeAdapter(
   ) : DuplexSession {
     override val events: Flow<DuplexEvent> = flow {
       emit(DuplexEvent.Connected(endpointUrl))
-      try {
-        for (frame in ws.incoming) {
-          if (frame is Frame.Text) {
-            val raw = frame.readText()
-            val obj = runCatching { SymbioticJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull()
-            val type = obj?.get("type")?.jsonPrimitive?.contentOrNull ?: "unknown"
-            when (type) {
-              "response.audio.delta" -> {
-                val b64 = obj?.get("delta")?.jsonPrimitive?.contentOrNull
-                if (!b64.isNullOrEmpty()) {
-                  val pcm = Base64.getDecoder().decode(b64)
-                  emit(DuplexEvent.AudioChunk(pcmBytes = pcm, sampleRateHz = 24_000))
-                }
+      for (frame in ws.incoming) {
+        if (frame is Frame.Text) {
+          val raw = frame.readText()
+          val obj = runCatching { SymbioticJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull()
+          val type = obj?.get("type")?.jsonPrimitive?.contentOrNull ?: "unknown"
+          when (type) {
+            "response.output_audio.delta", "response.audio.delta" -> {
+              val b64 = obj?.get("delta")?.jsonPrimitive?.contentOrNull
+              if (!b64.isNullOrEmpty()) {
+                val pcm = Base64.getDecoder().decode(b64)
+                emit(DuplexEvent.AudioChunk(pcmBytes = pcm, sampleRateHz = 24_000))
               }
-              "response.audio_transcript.delta", "response.text.delta" -> {
-                val delta = obj?.get("delta")?.jsonPrimitive?.contentOrNull
-                if (!delta.isNullOrEmpty()) {
-                  emit(DuplexEvent.TextChunk(text = delta, source = "sophon"))
-                }
-              }
-              else -> emit(DuplexEvent.ProtocolFrame(eventType = type, payloadJson = raw))
             }
+            "conversation.item.input_audio_transcription.completed" -> {
+              obj?.get("transcript")?.jsonPrimitive?.contentOrNull?.let { emit(DuplexEvent.TextChunk(it, "you")) }
+            }
+            "response.output_audio_transcript.delta", "response.output_text.delta",
+            "response.audio_transcript.delta", "response.text.delta" -> {
+              val delta = obj?.get("delta")?.jsonPrimitive?.contentOrNull
+              if (!delta.isNullOrEmpty()) {
+                emit(DuplexEvent.TextChunk(text = delta, source = "sophon"))
+              }
+            }
+            else -> emit(DuplexEvent.ProtocolFrame(eventType = type, payloadJson = raw))
           }
         }
-        emit(DuplexEvent.Disconnected(null))
-      } catch (t: Throwable) {
-        emit(DuplexEvent.Disconnected(t.message))
       }
+      emit(DuplexEvent.Disconnected(null))
     }
 
     override suspend fun sendText(text: String) {
-      val itemCreate = buildJsonObject {
-        put("type", "conversation.item.create")
-        putJsonObject("item") {
-          put("type", "message")
-          put("role", "user")
-          putJsonArray("content") {
-            add(
-              buildJsonObject {
-                put("type", "input_text")
-                put("text", text)
-              },
-            )
-          }
-        }
+      require(text.isNotBlank())
+      val reply = buildJsonObject {
+        put("type", "response.create")
+        putJsonObject("response") { put("say", text) }
       }
-      ws.send(Frame.Text(itemCreate.toString()))
-      ws.send(Frame.Text(buildJsonObject { put("type", "response.create") }.toString()))
+      ws.send(Frame.Text(reply.toString()))
     }
 
     override suspend fun sendAudioPcm(pcmBytes: ByteArray) {
@@ -217,7 +208,7 @@ class LocAvatarAdapter(
         httpStatus = 200,
         accelerator = avatarStatus.gpuInfo,
         summary = buildString {
-          append("LocAvatar online")
+          append(if (avatarStatus.ready) "LocAvatar ready" else "LocAvatar is not ready")
           avatarStatus.activeEngine?.let { append(" · $it") }
         },
         discoveredCapabilities = listOf("WebRTC /api/avatar-live/offer", "Portrait upload", "Voice clone"),
@@ -242,8 +233,9 @@ class LocAvatarAdapter(
     }
     val obj = runCatching { SymbioticJson.instance.parseToJsonElement(body).jsonObject }.getOrNull()
     return AvatarEngineStatus(
-      ready = obj?.get("ready")?.jsonPrimitive?.booleanOrNull ?: true,
-      activeEngine = obj?.get("engine")?.jsonPrimitive?.contentOrNull
+      ready = obj?.get("ready")?.jsonPrimitive?.booleanOrNull ?: (obj?.get("phase")?.jsonPrimitive?.contentOrNull == "ready"),
+      activeEngine = obj?.get("video_engine")?.jsonPrimitive?.contentOrNull
+        ?: obj?.get("engine")?.jsonPrimitive?.contentOrNull
         ?: obj?.get("engine_type")?.jsonPrimitive?.contentOrNull,
       activeVoice = obj?.get("voice")?.jsonPrimitive?.contentOrNull,
       gpuInfo = obj?.get("gpu")?.jsonPrimitive?.contentOrNull
@@ -261,6 +253,7 @@ class LocAvatarAdapter(
         buildJsonObject {
           put("type", offer.type)
           put("sdp", offer.sdp)
+          put("language", offer.language)
         }.toString(),
       )
     }
@@ -286,7 +279,7 @@ class LocAvatarAdapter(
       url = EndpointUrls.joinPath(base, "/api/avatar-live/portrait"),
       formData = formData {
         append(
-          key = "file",
+          key = "portrait",
           value = imageBytes,
           headers = Headers.build {
             append(HttpHeaders.ContentType, "image/png")
@@ -338,6 +331,33 @@ class StreamingSwapAdapter(
   override val kind: ServiceKind = ServiceKind.STREAMING_SWAP
   override val isUpstreamRuntimeReleased: Boolean = false
 
+  override fun transform(config: ServiceNodeConfig, frames: Flow<ByteArray>): Flow<ByteArray> = flow {
+    require(config.enabled && config.baseUrl.isNotBlank()) { "Enable and configure a video worker first" }
+    val endpoint = EndpointUrls.toWebSocketUrl(config.baseUrl, requireNotNull(kind.defaultWsPath))
+    val session = httpClient.webSocketSession(urlString = endpoint) {
+      EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
+    }
+    try {
+      frames.collect { jpeg ->
+        require(isJpeg(jpeg)) { "Expected a JPEG under 4 MiB" }
+        val reply = withTimeout(10_000L) {
+          session.send(Frame.Binary(true, jpeg))
+          session.incoming.receive()
+        }
+        check(reply is Frame.Binary) { "Worker must return a binary JPEG frame" }
+        val result = reply.readBytes()
+        check(isJpeg(result)) { "Worker sent an invalid JPEG frame" }
+        emit(result)
+      }
+    } finally {
+      session.close()
+    }
+  }
+
+  private fun isJpeg(data: ByteArray) = data.size in 4..4_194_304 &&
+    data[0] == 0xff.toByte() && data[1] == 0xd8.toByte() &&
+    data[data.lastIndex - 1] == 0xff.toByte() && data.last() == 0xd9.toByte()
+
   override suspend fun probe(config: ServiceNodeConfig): ServiceHealth {
     val base = EndpointUrls.normalizeBaseUrl(config.baseUrl)
     if (base.isEmpty()) {
@@ -345,12 +365,14 @@ class StreamingSwapAdapter(
         kind = kind,
         reachability = ServiceReachability.RESEARCH_PENDING,
         checkedAtEpochMs = System.currentTimeMillis(),
-        summary = "Upstream repo has paper/README only; configure a custom worker URL once weights release",
+        summary = "Configure a compatible JPEG worker URL to stream video",
       )
     }
     return runCatching {
       val (latencyMs, resp) = measureLatencyMs {
-        httpClient.get(EndpointUrls.joinPath(base, "/health"))
+        httpClient.get(EndpointUrls.joinPath(base, "/health")) {
+          EndpointUrls.bearerHeaderOrNull(config.authToken)?.let { (k, v) -> header(k, v) }
+        }
       }
       val status = resp.status.value
       if (resp.status.isSuccess()) {
@@ -360,8 +382,8 @@ class StreamingSwapAdapter(
           checkedAtEpochMs = System.currentTimeMillis(),
           latencyMs = latencyMs,
           httpStatus = status,
-          summary = "Custom StreamingSwap worker online",
-          discoveredCapabilities = listOf("VideoFrameTransform"),
+          summary = "Custom worker reachable. Stream a clip to verify transforms.",
+          discoveredCapabilities = emptyList(),
         )
       } else {
         ServiceHealth(

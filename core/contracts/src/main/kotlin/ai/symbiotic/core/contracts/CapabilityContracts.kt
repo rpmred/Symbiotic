@@ -253,6 +253,7 @@ interface RealtimeDuplexCapability : SymbioticServiceAdapter {
 data class WebRtcSdp(
   val type: String,
   val sdp: String,
+  val language: String = "en",
 )
 
 @Serializable
@@ -282,4 +283,7 @@ interface VideoAvatarCapability : SymbioticServiceAdapter {
 
 interface VideoFrameTransformCapability : SymbioticServiceAdapter {
   val isUpstreamRuntimeReleased: Boolean
+
+  /** One binary JPEG request followed by one binary JPEG response, in order. */
+  fun transform(config: ServiceNodeConfig, frames: Flow<ByteArray>): Flow<ByteArray>
 }
