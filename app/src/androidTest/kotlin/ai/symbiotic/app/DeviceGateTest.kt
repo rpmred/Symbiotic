@@ -44,6 +44,7 @@ import ai.symbiotic.core.domain.ProjectCommand
 import ai.symbiotic.core.host.Evidence
 import ai.symbiotic.core.host.install.InstallException
 import ai.symbiotic.core.host.install.InstallPhase
+import ai.symbiotic.core.host.install.InstallStatus
 import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.spi.BundleManifest

@@ -28,5 +28,6 @@ dependencies {
   api(project(":core:spi"))
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
-  implementation(libs.litert)
+  // The build of LiteRT that LiteRT-LM already brings. Another one would add the same classes twice.
+  implementation(libs.litert.ynnpack)
 }
