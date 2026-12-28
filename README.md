@@ -17,7 +17,7 @@
   <img src="docs/assets/badges/untested-on-physical-phones.svg" alt="Untested on physical phones">
 </div>
 
-<p align="center"><sub>REEL 01 · OVERTURE · <a href="https://rpmred.github.io/Symbiotic/">ENTER THE FILM</a></sub></p>
+<p align="center"><sub><a href="https://rpmred.github.io/Symbiotic/">ENTER THE FILM</a></sub></p>
 
 ## In the beginning was the Word.
 

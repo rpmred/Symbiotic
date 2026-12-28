@@ -30,12 +30,30 @@ Vermilion is reserved for what the cloud took and what has not been proven. Cela
 
 Every face is self-hosted in `docs/assets/fonts/` (SIL Open Font License, see `docs/assets/fonts/LICENSE.md`). The site makes no third-party runtime requests.
 
+### Type scale
+
+Nine steps, defined once as custom properties in `site.css` and used everywhere else:
+
+| Token | Size | Role |
+| --- | --- | --- |
+| `--fs-xs` | 11px | Micro labels, captions, metadata, table headers, tube labels, footer fine print |
+| `--fs-sm` | 13px | Navigation, buttons, eyebrows, chips, code, job and ticket body copy, table cells |
+| `--fs-base` | 16px | Body copy, card roles, panel lists, checklist items |
+| `--fs-md` | 18–21px | Hero subtitle, section asides, architecture lede, ledger aside |
+| `--fs-lg` | 24–32px | Pull quotes, ticket titles, title-card billing, invitation lede |
+| `--fs-xl` | 30–44px | Card, creed, panel, job and cast headings; pillar figures |
+| `--fs-2xl` | 40–68px | Section display headlines and the theft quote |
+| `--fs-hero` | 28–108px | The hero statement |
+| `--fs-title` | 56–200px | Film title card and invitation title |
+
+Code snippets and nested display italics use relative `em` sizing inside these steps; no selector declares an ad hoc root font size.
+
 ## Motifs
 
-- **Seven pneumatic tubes.** Voice, Memory, Image, Host, Mesh, Judgment, Receipt — colored glass pipes rising from a brass dispatch manifold (`PNEUMATIC MESH · ANY REQUEST · RIGHT POD · RIGHT TIME`). Each holds a brass carrier capsule with a paper label. The fourth tube, the Host, is tallest and gilt, and carries a lapis capsule for contrast.
+- **Seven pneumatic tubes.** Browse, Chat, Vision, Host, Web, AI, Receipt — colored glass pipes rising from a brass dispatch manifold (`PNEUMATIC MESH · ANY REQUEST · RIGHT POD · RIGHT TIME`). Each holds a brass carrier capsule with a paper label bearing a recognizable icon: a magnifier, a speech bubble, an image frame, a chip, a globe, a sparkle and a checked page. The fourth tube, Host, is tallest and gilt, and carries a lapis capsule for contrast.
 - **Split screen.** Left: the title or claim. Right: the evidence (glass tubes, architecture, ledger). A single gilt hairline divides them.
-- **Reels and Roman numerals.** The site is seven reels; the tubes are I–VII. Numbering is always two digits in mono (`REEL 04 / 07`).
-- **The dictionary entry.** The hero subtitle is set as a definition: a mono `SYMBIOTIC, ADJ.` term, the serif definition, and an italic turn that lands on Android, native runtimes and LLMs sharing one device.
+- **Reels and numerals.** The site is seven reels; section markers use two digits in mono (`REEL 04 / 07`).
+- **The hero cadence.** The overture is three equal lines — "In the beginning / was the Word. / Then the Word was rented." — followed by one plain sans subtitle: "In the beginning was IE. In the beginning was Chrome. Now the Word runs on Android, native runtimes and LLMs — one brain, on your phone and your Mac." No reel eyebrow, no dictionary block, no nested title layers.
 - **Receipts and stamps.** Evidence is set as a ledger or stamp (`WITNESSED IN CI`, `UNTESTED ON PHYSICAL PHONES`), never as a vague badge of quality.
 - **Checkerboard and registration marks.** Corner ticks, thin frames and subtle grids supply the caper title-sequence geometry without copying any frame.
 
@@ -65,10 +83,10 @@ Honesty is part of the aesthetic: the physical-phone gates are displayed as `unt
 | README badges | `docs/assets/badges/*.svg` |
 | Fonts | `docs/assets/fonts/` |
 
-The PNG art is composed from the same palette, fonts, tube-and-capsule markup and definition subtitle as the site and rendered with headless Chrome at its final dimensions.
+The PNG art is composed from the same palette, fonts, hero cadence, tube-and-capsule markup and icon set as the site and rendered with headless Chrome at its final dimensions.
 
 ## Do and don't
 
-**Do** keep the frame quiet and the type loud; let vermilion appear only where something is struck or unproven; use mono for every number; pair an evocative headline with a factual paragraph; reserve the liquid-glass hover for the hero headline; let the tubes carry the color and the copy carry the proof.
+**Do** keep the frame quiet and the type loud; keep every size on the nine-step scale; let vermilion appear only where something is struck or unproven; use mono for every number; pair an evocative headline with a factual paragraph; reserve the liquid-glass hover for the hero headline; let the tubes carry the color and the copy carry the proof.
 
-**Don't** introduce third-party runtime assets, gradients that muddy the glass, rounded "app" cards, stock startup illustration, or claims that outrun the device gates. Keep the caper cool — the film is a heist, not a costume.
+**Don't** introduce third-party runtime assets, gradients that muddy the glass, rounded "app" cards, stock startup illustration, ad hoc font sizes, or claims that outrun the device gates. Never stack an eyebrow, title, dictionary entry and subtitle on the hero again. Keep the caper cool — the film is a heist, not a costume.
