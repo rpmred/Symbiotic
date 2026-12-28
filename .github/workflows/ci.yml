@@ -56,18 +56,62 @@ jobs:
             app/build/reports/lint-results-debug.html
             native-libraries.json
 
+  # Stands in for a paired Mac on the emulator's machine: a real model server and the pairing program.
+  mac-tools:
+    name: Pairing program and model server
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :tools:mac-peer:installDist
+      - uses: actions/cache@v4
+        id: server
+        with:
+          path: llama-server
+          key: llama-server-${{ hashFiles('runtime/llamacpp-engine/src/main/cpp/CMakeLists.txt', 'scripts/build_llama_server.sh') }}
+      - if: steps.server.outputs.cache-hit != 'true'
+        run: scripts/build_llama_server.sh llama-server
+      # An archive, because uploads drop the executable bits.
+      - run: tar -cf mac-tools.tar llama-server -C tools/mac-peer/build/install symbiotic-mac-peer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-tools
+          path: mac-tools.tar
+
   # Shows that the real models run. It does not count as a device gate: those need physical phones.
   emulator:
     name: Real models on an emulator
-    needs: android
+    needs: [android, mac-tools]
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
       - uses: actions/download-artifact@v4
         with:
           name: android-build
-      - name: Allow hardware acceleration
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-tools
+      - name: Prepare the stand-in for the Mac
+        run: |
+          mkdir mac && tar -xf mac-tools.tar -C mac
+          url=https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf
+          curl -fsSL --retry 3 -o mac/model.gguf "$url"
+          echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  mac/model.gguf" | sha256sum -c
+          echo "LLAMA_SERVER=$PWD/mac/llama-server" >> "$GITHUB_ENV"
+          echo "MAC_PEER=$PWD/mac/symbiotic-mac-peer/bin/symbiotic-mac-peer" >> "$GITHUB_ENV"
+          echo "MODEL=$PWD/mac/model.gguf" >> "$GITHUB_ENV"
+      - &kvm
+        name: Allow hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -81,9 +125,38 @@ jobs:
           ram-size: 8192M
           disk-size: 12G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: scripts/run_device_gates.sh -u -o gates
+          script: scripts/run_device_gates.sh -l -u -c -m scripts/start_test_mac.sh -o gates
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: emulator-gates
           path: gates
+
+  # The oldest supported Android, and the 16 KB memory pages of new phones. Neither run needs a model.
+  compatibility:
+    name: Logic and interface on ${{ matrix.name }}
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Android 10, api: 29, target: google_apis }
+          - { name: 16 KB pages, api: 35, target: google_apis_ps16k }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-build
+      - *kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ matrix.target }}
+          cores: 4
+          ram-size: 4096M
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: scripts/run_device_gates.sh -n -l -u -o gates

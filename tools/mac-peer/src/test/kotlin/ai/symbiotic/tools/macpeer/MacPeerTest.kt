@@ -17,7 +17,7 @@ import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.HostConfig
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
-import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.host.testing.TestDatabase
 import ai.symbiotic.core.peer.PairedPeer
 import ai.symbiotic.core.peer.PairingCode
 import ai.symbiotic.core.peer.PeerIdentity
@@ -75,12 +75,12 @@ class MacPeerTest {
   private val model = Digest.of("weights")
   private val plugin = LocalServerPlugin("http://127.0.0.1:${modelServer.address.port}".toHttpUrl(), "big-model", model)
   private val macStore = FileArtifactStore(dir.resolve("mac"))
-  private val mac = InferenceHost(macStore, SqlJobJournal(JdbcDatabase()), listOf(plugin), listOf(plugin), DeviceProfiles(null, "mac"))
+  private val mac = InferenceHost(macStore, SqlJobJournal(TestDatabase()), listOf(plugin), listOf(plugin), DeviceProfiles(null, "mac"))
   private var server = newServer()
   private var port = server.start(bind = "127.0.0.1")
   private val peer = PairedPeer(PeerIdentity.loadOrCreate(dir.resolve("phone.pem"), "phone"), dir.resolve("pairing.json"), "phone")
   private val phone = InferenceHost(
-    FileArtifactStore(dir.resolve("phone")), SqlJobJournal(JdbcDatabase()), listOf(peer), listOf(peer), DeviceProfiles(null, "phone"),
+    FileArtifactStore(dir.resolve("phone")), SqlJobJournal(TestDatabase()), listOf(peer), listOf(peer), DeviceProfiles(null, "phone"),
     config = HostConfig(retryDelayMs = 200),
   )
 

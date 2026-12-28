@@ -11,7 +11,7 @@ import java.sql.ResultSet
  * SQLite over JDBC, in memory unless a file is given. All threads share one connection, so each call
  * holds a lock, as Android's database does for a transaction.
  */
-class JdbcDatabase(file: File? = null) : SqlDatabase, AutoCloseable {
+class TestDatabase(file: File? = null) : SqlDatabase, AutoCloseable {
   private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:${file?.path ?: ":memory:"}")
 
   override fun execute(sql: String, vararg args: Any?) = synchronized(connection) {

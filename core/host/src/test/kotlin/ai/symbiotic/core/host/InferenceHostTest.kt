@@ -17,7 +17,7 @@ import ai.symbiotic.core.contracts.mesh.TranscribeInput
 import ai.symbiotic.core.contracts.mesh.Transcribe
 import ai.symbiotic.core.contracts.mesh.orThrow
 import ai.symbiotic.core.contracts.mesh.putBytes
-import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.host.testing.TestDatabase
 import ai.symbiotic.core.spi.BundleFile
 import ai.symbiotic.core.spi.BundleManifest
 import ai.symbiotic.core.spi.FileRole
@@ -52,7 +52,7 @@ import org.junit.Test
 class InferenceHostTest {
   private val dir = tempDir()
   private val hosts = mutableListOf<InferenceHost>()
-  private val databases = mutableListOf<JdbcDatabase>()
+  private val databases = mutableListOf<TestDatabase>()
   private val store = FileArtifactStore(dir.resolve("artifacts"))
   private val profiles = DeviceProfiles(null, "test-device")
   private val evidence = CopyOnWriteArrayList<Evidence>()
@@ -71,7 +71,7 @@ class InferenceHostTest {
     inventory: ListInventory = ListInventory(*plugins.map { bundleFor(it.pluginId) }.toTypedArray()),
     database: File = dir.resolve("jobs.db"),
   ): InferenceHost {
-    val db = JdbcDatabase(database).also { databases += it }
+    val db = TestDatabase(database).also { databases += it }
     return InferenceHost(
       store, SqlJobJournal(db), plugins.toList(), listOf(inventory), profiles, config = config, evidence = evidence::add, memoryBytes = { 500 },
     )
@@ -134,6 +134,22 @@ class InferenceHostTest {
     assertTrue(plugin.runs.get() <= 2)
     assertEquals(1, plugin.maxConcurrent)
     host.submit(GenerateText, prompt("6"), options("6")).orThrow().cancel()
+  }
+
+  @Test
+  fun inputsAreLimitedBySizeAsWellAsCount() = test {
+    val gate = CompletableDeferred<Unit>()
+    val plugin = ScriptedPlugin("a", handler = { p, _, _ -> gate.await(); text(p) })
+    val host = host(plugin, config = HostConfig(maxInlineInputBytes = 2_000, maxPendingBytesPerCaller = 3_000, maxPendingBytes = 4_500))
+    assertTrue(host.submit(GenerateText, prompt("x".repeat(2_500)), options("huge")) is Admission.Rejected)
+    val job = host.submit(GenerateText, prompt("x".repeat(1_600)), options("1")).orThrow()
+    val mine = host.submit(GenerateText, prompt("y".repeat(1_600)), options("2")) as Admission.Overloaded
+    assertEquals(OverloadScope.CALLER_BYTES, mine.scope)
+    host.submit(GenerateText, prompt("x".repeat(1_600)), options("3", caller = "b")).orThrow()
+    val all = host.submit(GenerateText, prompt("x".repeat(1_600)), options("4", caller = "c")) as Admission.Overloaded
+    assertEquals(OverloadScope.GLOBAL_BYTES, all.scope)
+    gate.complete(Unit)
+    job.await().orThrow()
   }
 
   @Test
@@ -410,7 +426,7 @@ class InferenceHostTest {
   @Test
   fun committedWorkSurvivesARestartAndUnfinishedWorkResumes() = test {
     val db = dir.resolve("restart.db")
-    val before = JdbcDatabase(db)
+    val before = TestDatabase(db)
     val journal = SqlJobJournal(before)
     val started = CompletableDeferred<Unit>()
     val first = ScriptedPlugin("a", handler = { p, _, _ ->

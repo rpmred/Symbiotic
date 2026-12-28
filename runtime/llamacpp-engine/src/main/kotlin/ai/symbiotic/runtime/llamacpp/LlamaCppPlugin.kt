@@ -178,7 +178,7 @@ class LlamaCppPlugin(
 }
 
 /** Decodes UTF-8 that arrives in pieces cut at arbitrary bytes. */
-internal class Utf8Stream {
+class Utf8Stream {
   private val decoder = Charsets.UTF_8.newDecoder()
     .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE)
   private var pending = ByteBuffer.allocate(0)

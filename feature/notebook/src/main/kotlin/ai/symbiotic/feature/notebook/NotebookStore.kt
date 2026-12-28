@@ -136,7 +136,7 @@ class NotebookStore(private val db: SqlDatabase) {
   }
 }
 
-internal object Chunker {
+object Chunker {
   private const val TARGET = 700
   private const val OVERLAP = 120
 

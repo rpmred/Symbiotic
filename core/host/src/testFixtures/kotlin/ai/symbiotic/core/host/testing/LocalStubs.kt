@@ -105,7 +105,7 @@ fun withHost(
   val dir = createTempDirectory("providers").toFile()
   val store = FileArtifactStore(dir)
   val host = InferenceHost(
-    store, SqlJobJournal(JdbcDatabase()), plugins, inventories, DeviceProfiles(null, "test"),
+    store, SqlJobJournal(TestDatabase()), plugins, inventories, DeviceProfiles(null, "test"),
     pipelines = { pipelines(it, store) },
   )
   try {

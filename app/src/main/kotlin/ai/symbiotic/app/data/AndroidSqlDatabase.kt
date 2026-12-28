@@ -8,8 +8,8 @@ import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteProgram
 
-/** Android's own SQLite. Statements in one transaction share a connection, as the callers expect. */
-class AndroidSqlDatabase(context: Context, name: String) : SqlDatabase {
+/** Android's own SQLite. [name] may be an absolute path. Statements in one transaction share a connection, as the callers expect. */
+class AndroidSqlDatabase(context: Context, name: String) : SqlDatabase, AutoCloseable {
   private val db: SQLiteDatabase = context.openOrCreateDatabase(name, Context.MODE_ENABLE_WRITE_AHEAD_LOGGING, null)
 
   override fun execute(sql: String, vararg args: Any?) = db.execSQL(sql, args)
@@ -34,6 +34,8 @@ class AndroidSqlDatabase(context: Context, name: String) : SqlDatabase {
       db.endTransaction()
     }
   }
+
+  override fun close() = db.close()
 
   private fun SQLiteProgram.bind(index: Int, value: Any?) = when (value) {
     null -> bindNull(index)

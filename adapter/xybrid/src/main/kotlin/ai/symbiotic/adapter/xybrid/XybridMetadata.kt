@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Reads what a downloaded model does from its `model_metadata.json`. */
-internal object XybridMetadata {
+object XybridMetadata {
   fun operations(json: String): Set<String> {
     val root = try {
       Json.parseToJsonElement(json) as? JsonObject

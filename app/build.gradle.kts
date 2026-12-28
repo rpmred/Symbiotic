@@ -46,6 +46,17 @@ android {
     shaders = false
   }
 
+  // The logic tests of the other modules run on a server in every build. Compiling them here as well
+  // lets a device run the same tests, with Android's own SQLite, TLS and core library.
+  sourceSets.named("androidTest") {
+    listOf(
+      "core/contracts", "core/domain", "core/host", "core/providers", "core/registry", "core/workflow",
+      "adapter/airi", "adapter/comfyui", "adapter/frontier", "adapter/opennotebook", "adapter/voicebox", "adapter/xybrid",
+      "feature/companion", "feature/notebook", "runtime/llamacpp-engine", "tools/mac-peer",
+    ).forEach { kotlin.srcDir("../$it/src/test/kotlin") }
+    kotlin.srcDir("../core/host/src/testFixtures/kotlin")
+  }
+
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -115,6 +126,10 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.ktor.client.mock)
+  androidTestImplementation(project(":tools:mac-peer")) { exclude(group = "org.xerial") }
+  androidTestImplementation(libs.kotlinx.coroutines.test)
+  androidTestImplementation(libs.ktor.client.mock)
+  androidTestImplementation(libs.okhttp.mockwebserver)
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   androidTestImplementation(libs.androidx.test.core)

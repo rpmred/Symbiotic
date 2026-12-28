@@ -26,7 +26,9 @@ The script removes the installed application and its data first, because gate 2 
 | Option | Effect |
 | --- | --- |
 | `-s SERIAL` | Picks one of several connected devices |
-| `-m CODE` | Runs gate 7 with the pairing code that `symbiotic-mac-peer --pair` prints |
+| `-m ask` | Also runs gate 7, last, and asks for the pairing code that `symbiotic-mac-peer --pair` prints. A code expires after ten minutes |
+| `-l` | Also runs the logic tests of every module on the phone, with its own SQLite, TLS and core library |
+| `-n` | Runs no gate and needs no model. Combine it with `-l` or `-u` |
 | `-b` | Also compares the schedulers under a mixed load |
 | `-c` | Also measures both models in memory together and, if they fit, benchmarks that |
 | `-u` | Also runs the interface and render tests. Build `:engine:media3:assembleDebugAndroidTest` first |
@@ -41,7 +43,7 @@ The script covers the main path of every gate. These parts of the plan need some
 
 - Gate 5: check preview against export by eye for real footage. `-u` compares generated frames only.
 - Gate 6: talk over a spoken reply, check behaviour while the phone is hot, and test the Voicebox, ComfyUI and Sophon endpoints that are running.
-- Gate 7: unplug the Mac's network while a job runs there.
+- Gate 7: unplug the Mac's network while a job runs there. The test cuts the phone's side only.
 
 ## Decide on the scheduler
 
@@ -49,4 +51,9 @@ The plan says to ship the simplest scheduler that satisfies the measured load. T
 
 ## Evidence that is not a device pass
 
-Every pull request runs the host, installer, workflow, notebook, companion and Mac pairing tests on the JVM, the llama.cpp plugin against its real native library, and a check of the APK for colliding native libraries. It also runs the gate script on an emulator with the real models. An emulator says nothing about a phone's drivers, memory or heat, so its result never goes in the table above.
+Every pull request runs the host, installer, workflow, notebook, companion and Mac pairing tests on the JVM, the llama.cpp plugin against its real native library, and a check of the APK for colliding native libraries. It also uses emulators:
+
+- **Android 15 with the real models:** every gate, with the pairing program and a real model server on the same machine in place of a Mac, the scheduler comparison, the logic tests of every module, and the interface and render tests. This run also fills the disk, which the script does not do to a phone.
+- **Android 10, and Android 15 with 16 KB memory pages:** the logic, interface and render tests, without models.
+
+An emulator says nothing about a phone's drivers, memory or heat, so its result never goes in the table above.

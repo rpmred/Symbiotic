@@ -32,7 +32,7 @@ import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.HostConfig
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
-import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.host.testing.TestDatabase
 import ai.symbiotic.core.providers.SceneDetectorPlugin
 import ai.symbiotic.core.spi.ArtifactAccess
 import ai.symbiotic.core.spi.BundleOrigin
@@ -130,7 +130,7 @@ class BeatWorkflowsTest {
   private fun host(engine: Engine): InferenceHost {
     val scenes = SceneDetectorPlugin()
     return InferenceHost(
-      store, SqlJobJournal(JdbcDatabase(dir.resolve("jobs.db"))), listOf(engine, scenes), listOf(engine, scenes),
+      store, SqlJobJournal(TestDatabase(dir.resolve("jobs.db"))), listOf(engine, scenes), listOf(engine, scenes),
       DeviceProfiles(null, "test"), config = HostConfig(retryDelayMs = 1),
     ).also { hosts += it }
   }

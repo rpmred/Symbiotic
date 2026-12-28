@@ -1,6 +1,8 @@
 package ai.symbiotic.app
 
+import ai.symbiotic.app.data.EvidenceEntry
 import ai.symbiotic.core.contracts.mesh.Admission
+import ai.symbiotic.core.contracts.mesh.ArtifactRef
 import ai.symbiotic.core.contracts.mesh.CancelDisposition
 import ai.symbiotic.core.contracts.mesh.ChatMessage
 import ai.symbiotic.core.contracts.mesh.ChatRole
@@ -13,7 +15,9 @@ import ai.symbiotic.core.contracts.mesh.GenerateText
 import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
 import ai.symbiotic.core.contracts.mesh.JobHandle
+import ai.symbiotic.core.contracts.mesh.JobState
 import ai.symbiotic.core.contracts.mesh.ModelPin
+import ai.symbiotic.core.contracts.mesh.MonoResampler
 import ai.symbiotic.core.contracts.mesh.Outcome
 import ai.symbiotic.core.contracts.mesh.Packet
 import ai.symbiotic.core.contracts.mesh.PrivacyScope
@@ -27,8 +31,13 @@ import ai.symbiotic.core.contracts.mesh.SynthesizeInput
 import ai.symbiotic.core.contracts.mesh.Transcribe
 import ai.symbiotic.core.contracts.mesh.TranscribeInput
 import ai.symbiotic.core.contracts.mesh.VoiceConversation
+import ai.symbiotic.core.contracts.mesh.WavAudio
 import ai.symbiotic.core.contracts.mesh.orThrow
+import ai.symbiotic.core.contracts.mesh.readBytes
 import ai.symbiotic.core.domain.DispatchResult
+import ai.symbiotic.core.domain.ProjectCommand
+import ai.symbiotic.core.host.Evidence
+import ai.symbiotic.core.host.install.InstallException
 import ai.symbiotic.core.host.install.InstallPhase
 import ai.symbiotic.core.host.install.StarterCatalog
 import ai.symbiotic.core.peer.PairingCode
@@ -37,19 +46,25 @@ import ai.symbiotic.feature.notebook.NotebookAnswer
 import ai.xybrid.Xybrid
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -58,7 +73,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -132,6 +150,26 @@ class DeviceGateTest {
     assertTrue("$refusal", refusal is Admission.Overloaded)
     accepted.asReversed().forEach { it.cancel() }
     accepted.forEach { assertTrue(it.await() is Outcome.Cancelled) }
+  }
+
+  /** Fills the disk, so it runs only on an emulator. */
+  @Test
+  fun gate2d_lowStorageStopsAnInstallUntilThereIsRoom() = gate(15) {
+    assumeTrue("Only on an emulator", Build.HARDWARE in setOf("ranchu", "goldfish"))
+    install(modelB)
+    host.removeBundle(modelB.digest)
+    val filler = app.filesDir.resolve("filler")
+    try {
+      RandomAccessFile(filler, "rw").use { Os.posix_fallocate(it.fd, 0, app.filesDir.usableSpace - modelB.downloadBytes / 2) }
+      val problem = runCatching { container.installer.ensureInstalled(modelB.digest) }.exceptionOrNull()
+      note("low storage: ${problem?.message}")
+      assertTrue("$problem", problem is InstallException)
+      assertTrue(container.installer.bundles().none { it.digest == modelB.digest })
+    } finally {
+      filler.delete()
+    }
+    install(modelB)
+    assertTrue(container.installer.bundles().any { it.digest == modelB.digest })
   }
 
   @Test
@@ -237,6 +275,35 @@ class DeviceGateTest {
   }
 
   @Test
+  fun gate5b_aSpokenChangeBecomesOneUndoableEdit() = gate(10) {
+    install(modelB)
+    installSpeechRecognition()
+    val project = container.project
+    val beat = project.project.value.beats[1]
+    val script = "Our bakery opens at seven in the morning, and the bread is warm."
+    write(beat.id, script)
+    val note = speak("Please make the script shorter.")
+
+    val proposal = container.workflows.rewriteFromVoice(UUID.randomUUID().toString(), note, beat.id)
+    assertEquals("Nothing changes before the review", script, scriptOf(beat.id))
+    note("rewrite: ${proposal.commands}")
+    assertTrue(project.acceptProposal(proposal.id) is DispatchResult.Applied)
+    val rewritten = scriptOf(beat.id)
+    assertNotEquals(script, rewritten)
+    project.undo()
+    assertEquals(script, scriptOf(beat.id))
+    project.redo()
+    assertEquals(rewritten, scriptOf(beat.id))
+    assertTrue(project.acceptProposal(proposal.id) is DispatchResult.AlreadyApplied)
+
+    val late = container.workflows.rewriteFromVoice(UUID.randomUUID().toString(), note, beat.id)
+    write(beat.id, "I wrote this while the model was working.")
+    assertTrue(project.acceptProposal(late.id) is DispatchResult.Conflict)
+    assertEquals("I wrote this while the model was working.", scriptOf(beat.id))
+    project.rejectProposal(late.id)
+  }
+
+  @Test
   fun gate6a_notebookAnswersWithACitation() = gate(10) {
     install(modelB)
     container.notebookStore.add(
@@ -244,6 +311,9 @@ class DeviceGateTest {
       "The bakery opens at seven in the morning. The oven must reach 230 degrees before the bread goes in. " +
         "Sourdough rests for twelve hours in the cold room.",
     )
+    // Search by meaning works once the passages are embedded, and by words before that.
+    container.notebook.embedNewPassages()
+    assertNotNull(container.notebookStore.vectorModel())
     val answer = container.notebook.ask("What temperature must the oven reach before the bread goes in?")
     assertTrue("$answer", answer is NotebookAnswer.Grounded)
     assertTrue((answer as NotebookAnswer.Grounded).citations.any { "230" in it.quote })
@@ -296,15 +366,11 @@ class DeviceGateTest {
 
   @Test
   fun gate6e_speechIsSpokenAndHeardOnThePhone() = gate(10) {
-    val scope = PrivacyScope.DEVICE_ONLY
-    val voices = host.explain(Synthesize.id, scope, listOf(ExecutionLocation.ON_DEVICE))
-    assumeTrue("No voice is installed: ${voices.rejected}", voices.providers.isNotEmpty())
     installSpeechRecognition()
     val options = RequestOptions("gate-test", UUID.randomUUID().toString())
-    val spoken = host.submit(Synthesize, SynthesizeInput("The yellow submarine is under the bridge."), options).orThrow().await().orThrow()
-    val heard = host.submit(Transcribe, TranscribeInput(spoken.value.audio), options.copy(idempotencyKey = UUID.randomUUID().toString()))
+    val heard = host.submit(Transcribe, TranscribeInput(speak("The yellow submarine is under the bridge.")), options)
       .orThrow().await().orThrow()
-    note("${spoken.receipt.pluginId} spoke ${spoken.value.durationMs} ms and ${heard.receipt.pluginId} heard: ${heard.value.text}")
+    note("${heard.receipt.pluginId} heard: ${heard.value.text}")
     assertTrue(heard.value.text, "submarine" in heard.value.text.lowercase() && "bridge" in heard.value.text.lowercase())
   }
 
@@ -320,9 +386,77 @@ class DeviceGateTest {
     ask(modelB, "Say hello.")
   }
 
+  /** Android reports heat through the same service that this command overrides. */
+  @Test
+  fun gate6f_heatUnloadsIdleModels() = gate(5) {
+    install(modelB)
+    ask(modelB, "Say hello.")
+    assertTrue(host.residentModels().isNotEmpty())
+    try {
+      shell("cmd thermalservice override-status 3")
+      withTimeout(20.seconds) { while (host.residentModels().isNotEmpty()) delay(100) }
+      ask(modelB, "Say hello.")
+    } finally {
+      shell("cmd thermalservice reset")
+    }
+  }
+
+  @Test
+  fun gate6g_aSpokenTurnIsHeardAnsweredAndSpoken() = gate(10) {
+    install(modelB)
+    installSpeechRecognition()
+    val question = requireNotNull(WavAudio.decode(container.artifacts.readBytes(speak("What colour is the sky on a clear day?"))))
+    val owner = Job()
+    val session = (host.openSession(VoiceConversation, ConversationConfig(), SessionOptions("gate-test", owner = owner)) as SessionAdmission.Opened).session
+    val heard = StringBuilder()
+    var speechBytes = 0
+    val turn = async {
+      session.output.first { packet ->
+        when (val output = packet.value) {
+          is ConversationOutput.Heard -> heard.append(output.text)
+          is ConversationOutput.Speech -> speechBytes += output.pcm16.size
+          else -> Unit
+        }
+        output is ConversationOutput.TurnDone || output is ConversationOutput.TurnFailed
+      }.value
+    }
+    val samples = ShortArray(question.pcm16.size / 2)
+    ByteBuffer.wrap(question.pcm16).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+    val pcm = MonoResampler(question.sampleRateHz, channels = 1, targetRateHz = 16_000).append(samples)
+    for (start in pcm.indices step 3_200) {
+      session.send(ConversationInput.Audio(pcm.copyOfRange(start, minOf(start + 3_200, pcm.size))), start / 32L)
+    }
+    session.send(ConversationInput.EndOfSpeech, pcm.size / 32L)
+    val end = turn.await()
+    note("heard \"$heard\", answered $end with $speechBytes bytes of speech")
+    assertTrue("$end", end is ConversationOutput.TurnDone)
+    assertTrue("$heard", "sky" in heard.toString().lowercase())
+    assertTrue(speechBytes > 0)
+    owner.cancel()
+    session.awaitEnd()
+  }
+
+  /** Every job and session above left a record, and no record holds what was said. */
+  @Test
+  fun gate6h_evidenceCoversEveryEndingWithoutContent() = gate(5) {
+    install(modelB)
+    val secret = "xylophone-${UUID.randomUUID()}"
+    ask(modelB, "Repeat this word: $secret")
+    val cancelled = submit(modelB, "Write a very long story about $secret.", maxTokens = 1_000)
+    cancelled.deltas().first()
+    cancelled.cancel()
+    cancelled.await()
+    val log = container.evidence.file.readText()
+    val entries = log.lines().filter { it.isNotBlank() }.map { Json.decodeFromString(EvidenceEntry.serializer(), it).evidence }
+    val jobs = entries.filterIsInstance<Evidence.JobEnded>()
+    assertTrue(jobs.any { it.state == JobState.COMPLETED && it.receipt != null })
+    assertNotNull(jobs.last { it.state == JobState.CANCELLED }.cancelLatencyMs)
+    assertFalse(secret in log)
+  }
+
   /** Needs `-e macPairingCode CODE`, with the code that the Mac shows. */
   @Test
-  fun gate7_macRunsOnlyWhatMayLeaveThePhone() = gate(5) {
+  fun gate7_macRunsOnlyWhatMayLeaveThePhone() = gate(8) {
     val code = InstrumentationRegistry.getArguments().getString("macPairingCode")
     assumeTrue("No Mac was given", code != null)
     container.pairedMac.pair(requireNotNull(PairingCode.parse(code!!)))
@@ -334,6 +468,37 @@ class DeviceGateTest {
     note("$receipt")
     assertEquals(ExecutionLocation.PAIRED_MAC, receipt.location)
     assertNotNull(receipt.peerId)
+
+    // Without a network the Mac cannot answer. The job must end visibly, and the Mac must work again afterwards.
+    val long = input.copy(messages = listOf(ChatMessage(ChatRole.USER, "Write a very long story.")), maxOutputTokens = 1_000)
+    val cut = host.submit(GenerateText, long, allowed.copy(idempotencyKey = UUID.randomUUID().toString())).orThrow()
+    cut.deltas().first()
+    shell("cmd connectivity airplane-mode enable")
+    try {
+      delay(10.seconds)
+    } finally {
+      shell("cmd connectivity airplane-mode disable")
+    }
+    note("after the link was cut: ${withTimeout(2.minutes) { cut.await() }.javaClass.simpleName}")
+    withTimeout(60.seconds) { while (container.device.downloadProblem() == "Waiting for a network") delay(500) }
+    val back = host.submit(GenerateText, input, allowed.copy(idempotencyKey = UUID.randomUUID().toString())).orThrow().await().orThrow()
+    assertEquals(ExecutionLocation.PAIRED_MAC, back.receipt.location)
+  }
+
+  private fun scriptOf(beatId: String) = container.project.project.value.beats.first { it.id == beatId }.script
+
+  private suspend fun write(beatId: String, script: String) {
+    val project = container.project
+    val result = project.dispatch(listOf(ProjectCommand.SetScript(beatId, script)), project.project.value.revision)
+    assertTrue("$result", result is DispatchResult.Applied)
+  }
+
+  /** Uses the phone's own voice as the speaker, or skips the test when it has none. */
+  private suspend fun speak(text: String): ArtifactRef {
+    val voices = host.explain(Synthesize.id, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.ON_DEVICE))
+    assumeTrue("No voice is installed: ${voices.rejected}", voices.providers.isNotEmpty())
+    val options = RequestOptions("gate-test", UUID.randomUUID().toString())
+    return host.submit(Synthesize, SynthesizeInput(text), options).orThrow().await().orThrow().value.audio
   }
 
   private suspend fun installSpeechRecognition() {

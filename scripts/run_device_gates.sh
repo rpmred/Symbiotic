@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Runs the acceptance gates on one connected device and collects the evidence.
 #
-# Usage: scripts/run_device_gates.sh [-s SERIAL] [-m MAC_PAIRING_CODE] [-k] [-b] [-c] [-u] [-o OUTPUT_DIR]
+# Usage: scripts/run_device_gates.sh [-s SERIAL] [-m MAC] [-k] [-n] [-l] [-b] [-c] [-u] [-o OUTPUT_DIR]
 #   -k keeps the installed application and its models. By default they are removed first, because
 #      gate 2 checks what a clean installation does.
+#   -m runs gate 7, last, because a pairing code expires after ten minutes. MAC is the code, "ask" to
+#      be asked for it at that point, or a program that prints it.
+#   -n runs no gate and needs no model. Combine it with -l and -u.
+#   -l also runs the logic tests of every module on the device.
 #   -b also compares the schedulers under a mixed load. This takes several minutes.
 #   -c adds a benchmark round with both models in memory at once. The pair is
 #      measured first, and the round is refused if the two do not fit.
@@ -12,12 +16,14 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 apks="$root/app/build/outputs/apk"
-serial=""; code=""; keep=0; benchmark=0; together=0; extra=0; out=""
-while getopts "s:m:kbcuo:" option; do
+serial=""; code=""; keep=0; benchmark=0; together=0; extra=0; gates=1; logic=0; out=""
+while getopts "s:m:knlbcuo:" option; do
   case $option in
     s) serial=$OPTARG ;;
     m) code=$OPTARG ;;
     k) keep=1 ;;
+    n) gates=0 ;;
+    l) logic=1 ;;
     b) benchmark=1 ;;
     c) benchmark=1; together=1 ;;
     u) extra=1 ;;
@@ -45,6 +51,7 @@ device install -r -g "$apks/androidTest/debug/app-debug-androidTest.apk"
 } | tee "$out/device.txt"
 
 device shell svc power stayon true
+device logcat -G 16M
 device logcat -c
 
 # The largest file in the staging area is the download itself.
@@ -53,16 +60,17 @@ downloaded() {
     tr -d '\r' | sort -n | tail -1 | grep -E '^[0-9]+$' || echo 0
 }
 
-# Runs test classes and keeps the output under the given name. Extra arguments go to the tests.
+# Runs the tests that match a selection, such as "-e class NAME", and keeps the output under the
+# given name. Extra arguments go to the tests.
 suite() {
-  local name=$1 target=$2 classes=$3
+  local name=$1 target=$2 selection=$3
   shift 3
-  device shell am instrument -w -r "$@" ${classes:+-e class "$classes"} "$target/androidx.test.runner.AndroidJUnitRunner" \
+  device shell am instrument -w -r "$@" $selection "$target/androidx.test.runner.AndroidJUnitRunner" \
     </dev/null | tee "$out/instrumentation-$name.txt" || true
 }
 
 stopped=()
-if [[ $keep == 0 ]]; then
+if [[ $keep == 0 && $gates == 1 ]]; then
   # Gate 2: stop the application in the middle of its first download.
   device shell am start -W -n $package/.MainActivity
   for _ in $(seq 60); do
@@ -76,14 +84,29 @@ if [[ $keep == 0 ]]; then
 fi
 
 tests=$package.test
-suite gates $tests $package.DeviceGateTest ${stopped[@]+"${stopped[@]}"} ${code:+-e macPairingCode "$code"}
-suite killed $tests "$package.ProcessDeathTest#gate5_part1_dieWhileTheProposalIsWritten" -e processDeath die
-suite resumed $tests "$package.ProcessDeathTest#gate5_part2_theNextProcessFinishesWithoutListeningAgain" -e processDeath resume
+if [[ $gates == 1 ]]; then
+  suite gates $tests "-e class $package.DeviceGateTest" ${stopped[@]+"${stopped[@]}"}
+  suite killed $tests "-e class $package.ProcessDeathTest#gate5_part1_dieWhileTheProposalIsWritten" -e processDeath die
+  suite resumed $tests "-e class $package.ProcessDeathTest#gate5_part2_theNextProcessFinishesWithoutListeningAgain" -e processDeath resume
+fi
+if [[ $logic == 1 ]]; then
+  packages=$(printf ",ai.symbiotic.%s" core adapter feature runtime tools)
+  suite logic $tests "-e package ${packages#,}"
+fi
+if [[ -n $code ]]; then
+  if [[ $code == ask ]]; then
+    read -rp "Run symbiotic-mac-peer --pair on the Mac and enter its code: " code
+  elif [[ -x $code ]]; then
+    code=$("$code")
+  fi
+  suite mac $tests "-e class $package.DeviceGateTest#gate7_macRunsOnlyWhatMayLeaveThePhone" -e macPairingCode "'$code'"
+fi
 if [[ $benchmark == 1 ]]; then
-  suite benchmark $tests $package.DeviceBenchmark -e benchmark true -e coResidency "$([[ $together == 1 ]] && echo true || echo false)"
+  suite benchmark $tests "-e class $package.DeviceBenchmark" -e benchmark true -e coResidency "$([[ $together == 1 ]] && echo true || echo false)"
 fi
 if [[ $extra == 1 ]]; then
-  suite interface $tests $package.SymbioticUiTest
+  suite interface $tests "-e class $package.SymbioticUiTest"
+  [[ $gates == 0 ]] || suite screen $tests "-e class $package.InferenceScreenTest"
   device install -r -g "$root/engine/media3/build/outputs/apk/androidTest/debug/media3-debug-androidTest.apk"
   suite render ai.symbiotic.engine.media3.test ""
 fi

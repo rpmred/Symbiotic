@@ -1,7 +1,7 @@
 package ai.symbiotic.feature.notebook
 
 import ai.symbiotic.core.contracts.mesh.GenerateTextInput
-import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.host.testing.TestDatabase
 import ai.symbiotic.core.host.testing.LocalStubs
 import ai.symbiotic.core.host.testing.withHost
 import kotlin.io.path.createTempDirectory
@@ -31,13 +31,13 @@ class NotebookTest {
   @Test
   fun answersWithSourceSpansAfterARestart() {
     val file = dir.resolve("notebook.db")
-    JdbcDatabase(file).use { db ->
+    TestDatabase(file).use { db ->
       val store = NotebookStore(db)
       assertEquals(store.add("Harbour", document), store.add("Harbour", document))
       store.add("Recipes", "Boil the rice. ".repeat(200))
       assertEquals(2, store.sources().size)
     }
-    JdbcDatabase(file).use { db ->
+    TestDatabase(file).use { db ->
       val stub = LocalStubs(reply = { input, _, _ -> citing(input, "Barnacle", "the lighthouse keeper's cat is named Barnacle") })
       withHost(listOf(stub), listOf(stub)) { host, _ ->
         val notebook = Notebook(NotebookStore(db), host)
@@ -53,7 +53,7 @@ class NotebookTest {
 
   @Test
   fun anInventedQuoteIsNotPresentedAsFact() {
-    val store = NotebookStore(JdbcDatabase())
+    val store = NotebookStore(TestDatabase())
     store.add("Harbour", document)
     val stub = LocalStubs(reply = { input, _, _ -> citing(input, "Rex", "the cat is named Rex") })
     withHost(listOf(stub), listOf(stub)) { host, _ ->
@@ -65,7 +65,7 @@ class NotebookTest {
 
   @Test
   fun removingADocumentRemovesItFromSearch() {
-    val store = NotebookStore(JdbcDatabase())
+    val store = NotebookStore(TestDatabase())
     val source = store.add("Harbour", document)
     assertTrue(store.searchText("Barnacle", 5).isNotEmpty())
     store.remove(source.id)

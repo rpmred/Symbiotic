@@ -21,7 +21,7 @@ import ai.symbiotic.core.host.DeviceProfiles
 import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
-import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.host.testing.TestDatabase
 import ai.symbiotic.core.providers.RemoteSpeechPlugin
 import ai.symbiotic.core.providers.ServiceInventory
 import ai.symbiotic.core.spi.RuntimePlugin
@@ -129,7 +129,7 @@ class SymbioticOrchestratorTest {
   private fun orchestrator(registry: ServiceMeshRegistry, plugins: List<RuntimePlugin>): SymbioticOrchestrator {
     val store = FileArtifactStore(createTempDirectory("orchestrator").toFile())
     val host = InferenceHost(
-      store, SqlJobJournal(JdbcDatabase()), plugins, listOf(ServiceInventory { registry.configs.value }), DeviceProfiles(null, "test"),
+      store, SqlJobJournal(TestDatabase()), plugins, listOf(ServiceInventory { registry.configs.value }), DeviceProfiles(null, "test"),
     )
     return SymbioticOrchestrator(registry, host, store)
   }

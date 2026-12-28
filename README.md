@@ -68,7 +68,7 @@ The Mac can run a single step that you allow to leave the phone. Start a local m
 ```sh
 llama-server -m model.gguf --port 8080
 ./gradlew :tools:mac-peer:installDist
-tools/mac-peer/build/install/mac-peer/bin/symbiotic-mac-peer --model-file model.gguf --pair
+tools/mac-peer/build/install/symbiotic-mac-peer/bin/symbiotic-mac-peer --model-file model.gguf --pair
 ```
 
 Enter the printed code under **Paired Mac** in the app. The connection is encrypted, and each side accepts only the other's certificate.

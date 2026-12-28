@@ -2,7 +2,7 @@ package ai.symbiotic.feature.companion
 
 import ai.symbiotic.core.contracts.mesh.ChatRole
 import ai.symbiotic.core.contracts.mesh.GenerateTextInput
-import ai.symbiotic.core.host.testing.JdbcDatabase
+import ai.symbiotic.core.host.testing.TestDatabase
 import ai.symbiotic.core.host.testing.LocalStubs
 import ai.symbiotic.core.host.testing.withHost
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -30,7 +30,7 @@ class CompanionChatTest {
 
   @Test
   fun concurrentSessionsRememberOnlyTheirOwnTurns() = withHost(listOf(stub), listOf(stub)) { host, _ ->
-    val store = CompanionStore(JdbcDatabase())
+    val store = CompanionStore(TestDatabase())
     val chat = CompanionChat(store, host)
     val names = listOf("Ada", "Grace")
     val sessions = names.map { store.create(it, "You talk to visitor $it") }
@@ -60,7 +60,7 @@ class CompanionChatTest {
       "Done"
     })
     withHost(listOf(slow), listOf(slow)) { host, _ ->
-      val store = CompanionStore(JdbcDatabase())
+      val store = CompanionStore(TestDatabase())
       val chat = CompanionChat(store, host)
       val session = store.create("s", "p")
       val shown = CompletableDeferred<Unit>()
@@ -80,10 +80,10 @@ class CompanionChatTest {
     val dir = createTempDirectory("companion").toFile()
     try {
       val file = dir.resolve("chat.db")
-      val session = JdbcDatabase(file).use { db ->
+      val session = TestDatabase(file).use { db ->
         CompanionStore(db).run { create("s", "p").also { append(it.id, Speaker.USER, "My name is Lin") } }
       }
-      JdbcDatabase(file).use { db ->
+      TestDatabase(file).use { db ->
         val store = CompanionStore(db)
         assertEquals(listOf(session), store.sessions())
         val chat = CompanionChat(store, host)

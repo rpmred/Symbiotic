@@ -6,6 +6,8 @@ plugins {
 
 kotlin {
   jvmToolchain(21)
+  // Apart from the other fixtures, because the same tests also run on a device, with Android's SQLite.
+  sourceSets.named("testFixtures") { kotlin.srcDir("src/testFixtures/jdbc") }
 }
 
 dependencies {
