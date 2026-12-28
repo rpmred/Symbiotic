@@ -33,7 +33,7 @@ class ProcessDeathTest {
   private val half = InstrumentationRegistry.getArguments().getString("processDeath")
 
   @Test
-  fun gate5_part1_dieWhileTheProposalIsWritten() = runBlocking {
+  fun gate5_part1_dieWhileTheProposalIsWritten(): Unit = runBlocking {
     assumeTrue("Run by the script", half == "die")
     withTimeout(15.minutes) {
       container.installer.ensureInstalled(StarterCatalog.qwen25Gguf.digest)
@@ -51,7 +51,7 @@ class ProcessDeathTest {
   }
 
   @Test
-  fun gate5_part2_theNextProcessFinishesWithoutListeningAgain() = runBlocking {
+  fun gate5_part2_theNextProcessFinishesWithoutListeningAgain(): Unit = runBlocking {
     assumeTrue("Run by the script", half == "resume")
     val beat = container.project.project.value.beats.last()
     // The application resumes unfinished workflows by itself when it starts.
