@@ -119,10 +119,6 @@ fun ServiceWorkspaceScreen(
         }
       }
 
-      uiState.blockedLocalHosts[kind]?.let { host ->
-        item(key = "local_network") { LocalNetworkNotice(hosts = listOf(host)) }
-      }
-
       uiState.lastError?.let { err ->
         item(key = "error") {
           ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -185,6 +181,8 @@ fun ServiceWorkspaceScreen(
                 modifier = Modifier.testTag("workspace_probe_error"),
               )
             }
+            // Inside this card, because the list would add a separate item above it out of sight.
+            uiState.blockedLocalHosts[kind]?.let { host -> LocalNetworkNotice(hosts = listOf(host)) }
 
             if (kind.locality != ExecutionLocality.ON_DEVICE) {
               OutlinedTextField(

@@ -7,6 +7,7 @@ import ai.symbiotic.core.contracts.ServiceReachability
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.graphics.Bitmap
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -35,6 +37,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +53,10 @@ class SymbioticUiTest {
   val composeRule = createAndroidComposeRule<MainActivity>()
 
   private val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+  /** Only for this activity: a phone lying on its side would leave the service cards below the fold. */
+  @Before
+  fun showInPortrait() = rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
   @Test
   fun localNetworkAccessIsRequestedExplainedAndGranted() {
@@ -68,12 +75,20 @@ class SymbioticUiTest {
     // 1. This phone's own address is not on the local network, so nothing is asked or shown.
     applyHost("127.0.0.1")
     composeRule.waitForIdle()
-    assertEquals(app.packageName, activePackage())
+    waitUntil("the app to be in front") { activePackage() == app.packageName }
     composeRule.onNodeWithTag("local_network_notice").assertDoesNotExist()
 
-    // 2. A local host opens Android's dialog. Refusing keeps the host and says what is blocked.
-    applyHost("studio.local")
-    tapSystemButton("permission_deny_button")
+    // 2. Saving a local host in a workspace opens Android's dialog. Refusing keeps the host, says on
+    // screen what is blocked, and only then runs the probe. In landscape, the page is too long to fit,
+    // so this also checks that the notice does not appear out of sight.
+    rotateTo(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+    composeRule.onNodeWithTag("mesh_hub_list").performScrollToNode(hasTestTag("service_card_voicebox"))
+    composeRule.onNodeWithTag("service_card_voicebox").performClick()
+    composeRule.onNodeWithTag("workspace_url_input").performTextClearance()
+    composeRule.onNodeWithTag("workspace_url_input").performTextInput("http://studio.local:17493")
+    Espresso.closeSoftKeyboard()
+    composeRule.onNodeWithTag("workspace_save_probe").performClick()
+    val refusedAt = tapSystemButton("permission_deny_button")
     waitForTag("local_network_notice")
     composeRule.onNodeWithTag("local_network_message").assertTextContains("studio.local", substring = true)
     assertFalse(access.isGranted())
@@ -81,29 +96,32 @@ class SymbioticUiTest {
       "http://studio.local:17493",
       app.container.registry.configFor(ServiceKind.VOICEBOX).baseUrl,
     )
+    waitForProbe(app, since = refusedAt)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("local_network_message").assertIsDisplayed()
+    rotateTo(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
-    // 3. The button opens this app's system settings, and Back returns to the app.
+    // 3. The hub says it too. The button opens this app's system settings, and Back returns.
+    composeRule.onNodeWithTag("workspace_back").performClick()
+    waitForTag("local_network_notice")
     composeRule.onNodeWithTag("local_network_settings").performClick()
     waitUntil("system settings to open") { activePackage() == "com.android.settings" }
     uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
     waitUntil("the app to come back") { activePackage() == app.packageName }
 
-    // 4. The workspace says it too. Probing asks again, and granting clears both notices.
-    composeRule.onNodeWithTag("service_card_voicebox").performClick()
-    waitForTag("local_network_notice")
-    composeRule.onNodeWithTag("workspace_probe").performClick()
+    // 4. Applying a local host for all services asks again, and granting clears both notices.
+    applyHost("studio.local")
     tapSystemButton("permission_allow_button")
     waitUntil("the permission to be granted") { access.isGranted() }
-    composeRule.waitUntil(timeoutMillis = 5_000) {
-      composeRule.onAllNodesWithTag("local_network_notice").fetchSemanticsNodes().isEmpty()
-    }
-
-    // 5. The probe that waited for the answer then ran for real.
-    composeRule.waitUntil(timeoutMillis = 30_000) {
-      app.container.registry.health.value[ServiceKind.VOICEBOX]?.checkedAtEpochMs != null
-    }
-    composeRule.onNodeWithTag("workspace_back").performClick()
+    waitForNoNotice()
+    composeRule.onNodeWithTag("service_card_voicebox").performClick()
     composeRule.onNodeWithTag("local_network_notice").assertDoesNotExist()
+
+    // 5. Nothing is asked any more, so a probe runs right away.
+    val probedAt = System.currentTimeMillis()
+    composeRule.onNodeWithTag("workspace_probe").performClick()
+    waitForProbe(app, since = probedAt)
+    composeRule.onNodeWithTag("workspace_back").performClick()
 
     applyHost("127.0.0.1")
     composeRule.waitUntil(timeoutMillis = 3_000) {
@@ -253,25 +271,58 @@ class SymbioticUiTest {
     }
   }
 
+  private fun rotateTo(orientation: Int) {
+    composeRule.activityRule.scenario.onActivity { it.requestedOrientation = orientation }
+    composeRule.waitForIdle()
+  }
+
   private fun applyHost(host: String) {
     composeRule.onNodeWithTag("shared_host_input").performTextClearance()
     composeRule.onNodeWithTag("shared_host_input").performTextInput(host)
     composeRule.onNodeWithTag("apply_host_button").performClick()
   }
 
+  private fun waitForProbe(app: SymbioticApplication, since: Long) {
+    composeRule.waitUntil(timeoutMillis = 30_000) {
+      (app.container.registry.health.value[ServiceKind.VOICEBOX]?.checkedAtEpochMs ?: 0) >= since
+    }
+  }
+
+  private fun waitForNoNotice() {
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+      composeRule.onAllNodesWithTag("local_network_notice").fetchSemanticsNodes().isEmpty()
+    }
+  }
+
   private fun waitForTag(tag: String) {
     composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.onNodeWithTag(tag).isDisplayed() }
   }
 
-  private fun activePackage(): String? = uiAutomation.rootInActiveWindow?.packageName?.toString()
+  private fun activePackage(): String? = activeWindow()?.packageName?.toString()
 
-  private fun tapSystemButton(id: String) {
+  /** Android covers debug builds with a warning when a library is not 16 KB aligned, so it is closed here. */
+  private fun activeWindow(): AccessibilityNodeInfo? {
+    val root = uiAutomation.rootInActiveWindow ?: return null
+    val isWarning = root.packageName == "android" &&
+      root.findAccessibilityNodeInfosByText("Android App Compatibility").isNotEmpty()
+    if (!isWarning) return root
+    root.findAccessibilityNodeInfosByViewId("android:id/button2")
+      .firstOrNull()
+      ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    return null
+  }
+
+  /** Returns the time just before the tap. */
+  private fun tapSystemButton(id: String): Long {
+    var tappedAt = 0L
     waitUntil("the permission dialog button $id") {
-      uiAutomation.rootInActiveWindow
+      tappedAt = System.currentTimeMillis()
+      activeWindow()
         ?.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/$id")
         ?.firstOrNull()
         ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
     }
+    return tappedAt
   }
 
   /** For windows outside the app, which the Compose rule cannot see. */
