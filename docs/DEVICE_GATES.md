@@ -23,6 +23,8 @@ adb -s "$SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-an
 scripts/check_paired_mac.sh "$SERIAL" "$MODEL"
 ```
 
+If the phone routes traffic over a VPN that does not carry Wi-Fi broadcasts, set `PHONE_IP` to the phone's reachable VPN IPv4 address when running the script. This passes `--advertise-to <phone-ip>` to the Mac peer during pairing only. The Mac sends the usual discovery message directly to that address. The phone still verifies the pairing code and saves the Mac identity. The VPN must allow UDP to the phone on 9998 and TCP back to the Mac on the peer port.
+
 With a local Ollama server, supply the matching local weights file and installed model tag. The peer hashes the supplied file and checks that the server lists the requested ID. The operator must ensure the tag actually uses that file. This example also exercises Kokoro ONNX on the phone.
 
 ```sh

@@ -54,7 +54,9 @@ check_step() {
   grep -q 'OK (1 test)' "$out/$method.txt"
 }
 
-start_peer 'Code:' --pair --console
+pair_args=(--pair --console)
+if [[ -n ${PHONE_IP:-} ]]; then pair_args+=(--advertise-to "$PHONE_IP"); fi
+start_peer 'Code:' "${pair_args[@]}"
 pin=$(awk '/Code:/{pin=$NF}END{print pin}' "$private/log")
 paired=true
 check_step pairAndGenerate -e macPort "$port" -e macPin "$pin"

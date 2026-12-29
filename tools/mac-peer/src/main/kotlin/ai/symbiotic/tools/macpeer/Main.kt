@@ -8,6 +8,7 @@ import ai.symbiotic.core.host.FileArtifactStore
 import ai.symbiotic.core.host.InferenceHost
 import ai.symbiotic.core.host.SqlJobJournal
 import ai.symbiotic.core.peer.MacEndpoint
+import ai.symbiotic.core.peer.PeerDiscovery
 import ai.symbiotic.core.peer.PeerIdentity
 import ai.symbiotic.core.peer.PeerModel
 import ai.symbiotic.core.peer.PeerServer
@@ -30,6 +31,7 @@ Start the server first, for example: llama-server -m <path> --port 8080
   --host <address>      Override the address shown for manual entry or included in a token
   --data <directory>    Keys and pairings. Default ~/.symbiotic-peer
   --pair                Open the pairing panel and advertise on the local network
+  --advertise-to <ip>   With --pair, send discovery only to this phone IPv4 address (e.g. over a VPN)
   --console             Show the four digits in the terminal instead of a window
   --pair-token          Print a one-time full invitation for device gates
 """
@@ -46,7 +48,8 @@ fun main(args: Array<String>) {
       name == "--pair" -> pair = true
       name == "--console" -> console = true
       name == "--pair-token" -> token = true
-      name in setOf("--model-file", "--model-id", "--server", "--port", "--host", "--data") && i + 1 < args.size -> options[name] = args[++i]
+      name in setOf("--model-file", "--model-id", "--server", "--port", "--host", "--data", "--advertise-to") &&
+        i + 1 < args.size -> options[name] = args[++i]
       else -> {
         System.err.println(USAGE)
         exitProcess(2)
@@ -58,6 +61,13 @@ fun main(args: Array<String>) {
   if (modelFile == null || !modelFile.isFile || (token && pair) || (console && !pair)) {
     System.err.println(USAGE)
     exitProcess(2)
+  }
+  val target = options["--advertise-to"]?.let { ip ->
+    if (!pair || MacEndpoint.manual(ip, PeerDiscovery.PORT.toString()) == null) {
+      System.err.println("--advertise-to requires --pair and a phone IPv4 address")
+      exitProcess(2)
+    }
+    InetAddress.getByName(ip.trim())
   }
   val data = File(options["--data"] ?: "${System.getProperty("user.home")}/.symbiotic-peer").apply { mkdirs() }
   println("Hashing ${modelFile.name}...")
@@ -85,7 +95,7 @@ fun main(args: Array<String>) {
   )
   val port = server.start(options["--port"]?.toInt() ?: MacEndpoint.DEFAULT_PORT)
   println("Listening on port $port with ${modelFile.name} (${plugin.bundle.digest.short})")
-  if (pair) showPairing(server, name, port, options["--host"], console)
+  if (pair) showPairing(server, name, port, options["--host"], console, target)
   if (token) println("Pairing code, valid once for 10 minutes:\n${server.invite(options["--host"] ?: hostname)}")
   Thread.currentThread().join()
 }

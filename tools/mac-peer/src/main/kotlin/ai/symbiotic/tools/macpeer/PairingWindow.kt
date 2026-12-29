@@ -16,6 +16,8 @@ import java.awt.event.WindowEvent
 import java.io.IOException
 import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BorderFactory
@@ -30,13 +32,28 @@ import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
 
 /** Runs on the command-line thread. Swing only paints and handles the panel's actions. */
-internal fun showPairing(server: PeerServer, name: String, port: Int, address: String?, console: Boolean) {
+internal fun showPairing(
+  server: PeerServer, name: String, port: Int, address: String?, console: Boolean, target: InetAddress?,
+) {
   // macOS may reject 255.255.255.255 on a dual-stack socket. Send to each LAN's broadcast address.
   val interfaces = NetworkInterface.getNetworkInterfaces().toList()
     .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }
     .flatMap { it.interfaceAddresses }
     .filter { it.address is Inet4Address && it.broadcast != null }
-  val ip = address ?: interfaces.firstOrNull { it.address.isSiteLocalAddress }?.address?.hostAddress
+  // Point-to-point VPNs can route a datagram to the phone but have no broadcast address.
+  val destinations = if (target == null) interfaces.map { it.broadcast } else listOf(target)
+  val ip = address ?: if (target == null) {
+    interfaces.firstOrNull { it.address.isSiteLocalAddress }?.address?.hostAddress
+  } else {
+    try {
+      DatagramSocket().use { socket ->
+        socket.connect(InetSocketAddress(target, PeerDiscovery.PORT))
+        socket.localAddress.hostAddress
+      }
+    } catch (_: IOException) {
+      null
+    }
+  }
   val endpoint = "${ip ?: name}:$port"
   val running = AtomicBoolean(true)
   val headless = console || GraphicsEnvironment.isHeadless()
@@ -64,7 +81,7 @@ internal fun showPairing(server: PeerServer, name: String, port: Int, address: S
   var lastPin: PeerServer.Pin? = null
   server.openPairing()
   val socket = try {
-    DatagramSocket().apply { broadcast = true }
+    DatagramSocket().apply { broadcast = target == null }
   } catch (_: IOException) {
     null
   }
@@ -73,9 +90,9 @@ internal fun showPairing(server: PeerServer, name: String, port: Int, address: S
       val pin = server.refreshPin()
       var visible = false
       if (pin != null && socket != null) {
-        for (network in interfaces) {
+        for (destination in destinations) {
           try {
-            PeerDiscovery.advertise(socket, name, port, network.broadcast)
+            PeerDiscovery.advertise(socket, name, port, destination)
             visible = true
           } catch (_: IOException) {
             // Other interfaces and manual IP entry can still work.
