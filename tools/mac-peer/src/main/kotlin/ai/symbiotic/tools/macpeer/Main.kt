@@ -24,6 +24,7 @@ Runs single inference stages for a paired phone, using a model server on this Ma
 Start the server first, for example: llama-server -m <path> --port 8080
 
   --model-file <path>   The weights the server uses. Hashed to identify the model.
+  --model-id <id>       Select a specific locally served model ID, e.g. an installed Ollama tag
   --server <url>        The model server. Must be on this Mac. Default http://127.0.0.1:8080
   --port <number>       Port to listen on. Default 8790
   --host <address>      Override the address shown for manual entry or included in a token
@@ -45,7 +46,7 @@ fun main(args: Array<String>) {
       name == "--pair" -> pair = true
       name == "--console" -> console = true
       name == "--pair-token" -> token = true
-      name in setOf("--model-file", "--server", "--port", "--host", "--data") && i + 1 < args.size -> options[name] = args[++i]
+      name in setOf("--model-file", "--model-id", "--server", "--port", "--host", "--data") && i + 1 < args.size -> options[name] = args[++i]
       else -> {
         System.err.println(USAGE)
         exitProcess(2)
@@ -62,6 +63,7 @@ fun main(args: Array<String>) {
   println("Hashing ${modelFile.name}...")
   val plugin = LocalServerPlugin(
     (options["--server"] ?: "http://127.0.0.1:8080").toHttpUrl(), modelFile.name, modelFile.inputStream().use { Digest.of(it) },
+    servedModelId = options["--model-id"],
   )
   val hostname = InetAddress.getLocalHost().hostName
   val name = hostname.substringBefore('.')

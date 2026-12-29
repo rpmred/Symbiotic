@@ -42,14 +42,14 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * Text generation through a model server on this machine, such as llama-server. Only loopback
- * addresses are accepted, so a phone's data cannot be passed on to another host.
+ * Text generation through a loopback server on this Mac. The operator must serve local weights.
  */
 class LocalServerPlugin(
   private val baseUrl: HttpUrl,
-  private val modelName: String,
+  modelName: String,
   /** SHA-256 of the weights the server was started with. */
   modelDigest: Digest,
+  private val servedModelId: String? = null,
 ) : RuntimePlugin, InventorySource {
   init {
     require(baseUrl.host in setOf("127.0.0.1", "localhost", "::1")) { "The model server must run on this machine" }
@@ -63,7 +63,7 @@ class LocalServerPlugin(
 
   val bundle = VerifiedBundle(
     digest = modelDigest,
-    displayName = modelName,
+    displayName = servedModelId ?: modelName,
     origin = BundleOrigin.REMOTE,
     pluginIds = setOf(pluginId),
     operations = supportedOperations,
@@ -76,7 +76,15 @@ class LocalServerPlugin(
   override suspend fun probe(bundle: VerifiedBundle, level: ProbeLevel): ProbeVerdict = withContext(Dispatchers.IO) {
     try {
       http.newCall(Request.Builder().url(baseUrl.resolve("/v1/models")!!).build()).execute().use {
-        if (it.isSuccessful) ProbeVerdict.Pass else ProbeVerdict.Fail("The model server answered HTTP ${it.code}")
+        if (!it.isSuccessful) return@use ProbeVerdict.Fail("The model server answered HTTP ${it.code}")
+        if (servedModelId != null) {
+          val body = it.body.string()
+          val models = runCatching { Json.parseToJsonElement(body).jsonObject["data"]?.jsonArray }.getOrNull()
+          if (models.orEmpty().none { entry -> (entry as? JsonObject)?.get("id") == JsonPrimitive(servedModelId) }) {
+            return@use ProbeVerdict.Fail("The server does not list $servedModelId")
+          }
+        }
+        ProbeVerdict.Pass
       }
     } catch (e: IOException) {
       ProbeVerdict.Fail("The model server is not running: ${e.message}")
@@ -150,7 +158,7 @@ class LocalServerPlugin(
   }
 
   private fun requestBody(input: GenerateTextInput) = buildJsonObject {
-    put("model", modelName)
+    put("model", bundle.displayName)
     put("stream", true)
     put("max_tokens", input.maxOutputTokens)
     put("temperature", input.sampling.temperature)

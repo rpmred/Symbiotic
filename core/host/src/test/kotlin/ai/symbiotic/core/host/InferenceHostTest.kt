@@ -234,6 +234,41 @@ class InferenceHostTest {
   }
 
   @Test
+  fun identicalWeightsCanBeOfferedByDifferentRuntimes() = test {
+    val local = bundleFor("phone")
+    val remote = local.copy(pluginIds = setOf("mac"))
+    val host = host(
+      ScriptedPlugin("phone"), ScriptedPlugin("mac", ExecutionLocation.PAIRED_MAC),
+      inventory = ListInventory(local, remote, remote),
+    )
+    val route = host.explain(GenerateText.id, PrivacyScope.PAIRED_PEER_ALLOWED, listOf(ExecutionLocation.PAIRED_MAC))
+    assertEquals("mac", route.providers.single().key.pluginId)
+    assertTrue(host.explain(GenerateText.id, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.PAIRED_MAC)).providers.isEmpty())
+  }
+
+  @Test
+  fun estimatesUseOnlyMeasuredTimesAndIncludeColdLoadForDeadlines() = test {
+    val host = host(ScriptedPlugin("phone"))
+    val key = ModelKey("phone", bundleFor("phone").digest)
+    suspend fun estimate() = host.explain(
+      GenerateText.id, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.ON_DEVICE),
+    ).providers.single().estimate
+    assertNull(estimate().totalMs)
+    profiles.recordLoad(key, 60_000)
+    for (ms in listOf(100L, 400L, 200L)) profiles.recordRun(key, GenerateText.id, ms, null, null)
+    assertEquals(ExecutionEstimate(false, 60_000, 200, 3), estimate())
+    val deadline = options("short").copy(deadlineMs = System.currentTimeMillis() + 10_000)
+    val result = host.submit(GenerateText, prompt("hi"), deadline).orThrow().await()
+    assertTrue(result is Outcome.Failed && result.message.contains("deadline"))
+    host.submit(GenerateText, prompt("hi"), options("load")).orThrow().await().orThrow()
+    val warm = estimate()
+    assertTrue(warm.warm)
+    assertEquals(0L, warm.loadMs)
+    assertEquals(warm.runMs, warm.totalMs)
+    assertEquals(4, warm.runSamples)
+  }
+
+  @Test
   fun theMacTakesAStageThePhoneIsTooSlowFor() = test {
     val phone = ScriptedPlugin("phone")
     val mac = ScriptedPlugin("mac", ExecutionLocation.PAIRED_MAC)

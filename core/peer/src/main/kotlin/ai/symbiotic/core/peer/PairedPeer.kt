@@ -152,8 +152,8 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
   }
 
   override suspend fun load(bundle: VerifiedBundle, config: LoadConfig): LoadedModel {
-    val peer = pairing ?: throw IOException("No Mac is paired")
-    return RemoteModel(peer, bundle.digest)
+    if (pairing == null) throw IOException("No Mac is paired")
+    return RemoteModel(bundle.digest)
   }
 
   @Synchronized
@@ -171,9 +171,9 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
     }
   }
 
-  private suspend fun connect(host: String, port: Int, fingerprint: Digest): PeerConnection = io {
+  private suspend fun connect(host: String, port: Int, fingerprint: Digest, streaming: Boolean = false): PeerConnection = io {
     val socket = openSocket(host, port, fingerprint)
-    socket.soTimeout = 0
+    if (streaming) socket.soTimeout = 0
     PeerConnection(socket)
   }
 
@@ -192,8 +192,9 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
 
   private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO, block)
 
-  private inner class RemoteModel(private val peer: Pairing, override val bundleDigest: Digest) : LoadedModel {
-    override val actualBackend = "paired ${peer.peerName}"
+  // Residency caches by runtime and model digest. Two different Macs may serve identical weights.
+  private inner class RemoteModel(override val bundleDigest: Digest) : LoadedModel {
+    override val actualBackend = "paired Mac"
     override val estimatedFootprintBytes = 0L
 
     override suspend fun unload() = Unit
@@ -209,9 +210,13 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
       if (refs.any { it.privacyScope != PrivacyScope.PAIRED_PEER_ALLOWED }) {
         return failed(FailureCode.EXECUTION_FAILED, "An input is limited to this device", transient = false)
       }
+      val peer = pairing?.takeIf { current ->
+        current.models.any { it.digest == bundleDigest && operation.id in it.operations }
+      } ?: return failed(FailureCode.PEER_DISCONNECTED, "The paired model is unavailable", transient = false)
       val attemptId = UUID.randomUUID().toString()
       return try {
-        connect(peer.host, peer.port, peer.fingerprint).use { connection ->
+        connect(peer.host, peer.port, peer.fingerprint, streaming = true).use { connection ->
+          if (peer !== pairing) return failed(FailureCode.PEER_DISCONNECTED, "The pairing changed", transient = false)
           cancelSignal.onCancel {
             // Closing also stops the Mac if the message cannot be delivered.
             Thread { runCatching { connection.use { it.send(PeerMessage.Cancel) } } }.start()
@@ -222,7 +227,7 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
               )
             }
             for (ref in refs) artifacts.open(ref).use { source -> io { connection.sendPayload(ref, source) } }
-            receive(connection, operation, attemptId, artifacts, emitDelta)
+            receive(peer, connection, operation, attemptId, artifacts, emitDelta)
           }
         }
       } catch (e: IOException) {
@@ -235,6 +240,7 @@ class PairedPeer(private val identity: PeerIdentity, private val file: File, pri
     }
 
     private suspend fun <D : Any, O : Any> receive(
+      peer: Pairing,
       connection: PeerConnection,
       operation: Operation<*, D, O>,
       attemptId: String,

@@ -12,6 +12,27 @@ A gate passes only on a physical phone, with the installed application and real 
 | 6. Integrations and pressure | untested | untested |
 | 7. Privacy-scoped Mac offload | untested | untested |
 
+## Check pairing and real jobs without opening a screen
+
+Use a phone and Mac on the same Wi-Fi network. Start a local chat server on the Mac with the weights in `$MODEL`. For example, run `llama-server -m "$MODEL" --host 127.0.0.1 --port 8080`. Set `SERIAL` to the phone's ADB serial. Build and install the isolated test app once from the repository root.
+
+```sh
+./gradlew -PsymbioticProof=true :tools:mac-peer:installDist :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s "$SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s "$SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+scripts/check_paired_mac.sh "$SERIAL" "$MODEL"
+```
+
+With a local Ollama server, supply the matching local weights file and installed model tag. The peer hashes the supplied file and checks that the server lists the requested ID. The operator must ensure the tag actually uses that file. This example also exercises Kokoro ONNX on the phone.
+
+```sh
+MESH_VOICE=kokoro-82m scripts/check_paired_mac.sh "$SERIAL" "$WEIGHTS" http://127.0.0.1:11434 qwen2.5-coder:7b
+```
+
+The check requires an unpaired `ai.symbiotic.app.proof` and grants it local network access where necessary. It uses a temporary peer identity on port 18790 (override with `MAC_PORT`). The phone discovers the Mac, rejects an incorrect code, pairs, rejects code reuse, refuses a device-only prompt and sends a permitted prompt. The script stops the peer between jobs. A fresh Android process must report no provider for a Mac-only job. After restart at the same address the phone must recognise the saved peer, run more jobs and forget the pairing. The JVM suite in `MacPeerTest` separately covers a broken link during streaming and switching Macs with identical weights.
+
+The Mac writes two announcements. Xybrid downloads the voice (Phonon by default) and Whisper Tiny through its own registry on first use. Both speech stages run on Android. The test saves WAV files and JSON reports in a fresh `build/paired-mac.*` directory. The reports compare observed execution time with recent medians for that runtime, model and operation. An unknown estimate stays null. Queueing and downloads are separate. The speech checks cover audibility, full-scale samples, duration, required words and transcription errors. They cannot establish naturalness or artistic quality. A passing run covers this path only. The full gates below include additional requirements.
+
 ## Run the gates
 
 Connect one phone with USB debugging on and Wi-Fi available, then:

@@ -58,7 +58,11 @@ class MacPeerTest {
   @Volatile private var mode = "answer"
   private val modelServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
     executor = pool
-    createContext("/v1/models") { it.sendResponseHeaders(200, -1); it.close() }
+    createContext("/v1/models") {
+      val body = """{"data":[{"id":"local:7b"}]}""".encodeToByteArray()
+      it.sendResponseHeaders(200, body.size.toLong())
+      it.responseBody.use { stream -> stream.write(body) }
+    }
     createContext("/v1/chat/completions") { exchange ->
       generations.incrementAndGet()
       val asked = exchange.requestBody.readBytes().decodeToString()
@@ -212,6 +216,27 @@ class MacPeerTest {
   }
 
   @Test
+  fun pairingAnotherMacWithTheSameWeightsNeverReusesThePreviousConnection() = test {
+    val original = server.openPairing()
+    peer.pair(peer.beginPairing(endpoint()), original.digits)
+    val first = phone.submit(GenerateText, input, allowed).orThrow().await().orThrow()
+    peer.forget()
+    val other = PeerIdentity.loadOrCreate(dir.resolve("other.pem"), "other")
+    PeerServer(
+      "other", other, mac, macStore,
+      { listOf(PeerModel(model, plugin.pluginId, "big-model", plugin.supportedOperations)) }, dir.resolve("other.txt"),
+    ).use { replacement ->
+      val otherPort = replacement.start(bind = "127.0.0.1")
+      val pin = replacement.openPairing()
+      peer.pair(peer.beginPairing(MacEndpoint("other", "127.0.0.1", otherPort)), pin.digits)
+      val next = phone.submit(GenerateText, input, allowed.copy(idempotencyKey = "second")).orThrow().await().orThrow()
+      assertTrue(first.receipt.peerId != next.receipt.peerId)
+      assertEquals(other.fingerprint.sha256Hex, next.receipt.peerId)
+      assertEquals("big whale", next.value.text)
+    }
+  }
+
+  @Test
   fun privateWorkIsRefusedEvenWithAPin() = test {
     peer.pair(server.invite("127.0.0.1"))
     val private = allowed.copy(inlineScope = PrivacyScope.DEVICE_ONLY, modelPin = ModelPin(model))
@@ -266,6 +291,17 @@ class MacPeerTest {
     val stranger = PairedPeer(PeerIdentity.loadOrCreate(dir.resolve("s.pem"), "s"), dir.resolve("s.json"), "s")
     assertTrue("A code works once", runCatching { stranger.pair(code) }.isFailure)
     assertTrue(stranger.bundles().isEmpty())
+  }
+
+  @Test
+  fun namedModelMustBeAdvertisedByTheLocalServer() = test {
+    fun named(tag: String) = LocalServerPlugin(
+      "http://127.0.0.1:${modelServer.address.port}".toHttpUrl(), "weights.gguf", model, servedModelId = tag,
+    )
+    val present = named("local:7b")
+    assertEquals(ProbeVerdict.Pass, present.probe(present.bundle, ProbeLevel.REACHABILITY))
+    val absent = named("other:7b")
+    assertTrue(absent.probe(absent.bundle, ProbeLevel.REACHABILITY) is ProbeVerdict.Fail)
   }
 
   @Test

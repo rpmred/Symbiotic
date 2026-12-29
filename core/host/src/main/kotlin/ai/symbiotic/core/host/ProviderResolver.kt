@@ -10,7 +10,25 @@ import ai.symbiotic.core.spi.ProbeVerdict
 import ai.symbiotic.core.spi.RuntimePlugin
 import ai.symbiotic.core.spi.VerifiedBundle
 
-data class Provider(val plugin: RuntimePlugin, val bundle: VerifiedBundle, val reason: String) {
+/** Snapshot for this device, model, runtime and operation. Excludes provisioning and queue time. */
+data class ExecutionEstimate(
+  val warm: Boolean,
+  val loadMs: Long?,
+  val runMs: Long?,
+  val runSamples: Int,
+) {
+  /** Never present scheduler defaults as observations. */
+  val totalMs: Long? get() = if (loadMs != null && runMs != null) loadMs + runMs else null
+
+  internal val schedulingMs: Long get() = (loadMs ?: 2_000L) + (runMs ?: 2_000L)
+}
+
+data class Provider(
+  val plugin: RuntimePlugin,
+  val bundle: VerifiedBundle,
+  val reason: String,
+  val estimate: ExecutionEstimate,
+) {
   val key: ModelKey get() = ModelKey(plugin.pluginId, bundle.digest)
 }
 
@@ -48,15 +66,18 @@ class ProviderResolver(
   suspend fun resolve(query: RouteQuery): Route {
     val rejected = mutableListOf<String>()
     val accepted = mutableListOf<Provider>()
-    val bundles = inventories.flatMap { it.bundles() }.distinctBy { it.digest }
+    val bundles = inventories.flatMap { it.bundles() }
     for (plugin in plugins) {
       val supported = if (query.session) plugin.supportedSessions else plugin.supportedOperations
       if (query.operationId !in supported) continue
+      // Deduplicate within this runtime and operation. Another runtime may offer the same weights.
+      val seen = mutableSetOf<Digest>()
       for (bundle in bundles) {
-        if (plugin.pluginId !in bundle.pluginIds || query.operationId !in bundle.operations) continue
-        val problem = problemWith(plugin, bundle, query)
+        if (plugin.pluginId !in bundle.pluginIds || query.operationId !in bundle.operations || !seen.add(bundle.digest)) continue
+        val estimate = estimate(ModelKey(plugin.pluginId, bundle.digest), query.operationId)
+        val problem = problemWith(plugin, bundle, query, estimate)
         if (problem == null) {
-          accepted += Provider(plugin, bundle, "")
+          accepted += Provider(plugin, bundle, "", estimate)
         } else {
           rejected += "${plugin.pluginId}/${bundle.displayName}: $problem"
         }
@@ -70,7 +91,7 @@ class ProviderResolver(
     val ranked = pool.sortedWith(
       compareBy<Provider> { query.allowedLocations.indexOf(it.plugin.location) }
         .thenByDescending { it.bundle.digest == default }
-        .thenBy { expectedMs(it.key, query.operationId) },
+        .thenBy { it.estimate.schedulingMs },
     ).map { provider ->
       val reason = when {
         query.pin != null -> "pinned by the caller"
@@ -83,14 +104,23 @@ class ProviderResolver(
     return Route(ranked, rejected)
   }
 
-  /** Cold load plus the median run, using a neutral guess for anything not measured yet. */
-  fun expectedMs(key: ModelKey, operationId: String): Long {
+  fun expectedMs(key: ModelKey, operationId: String): Long = estimate(key, operationId).schedulingMs
+
+  private fun estimate(key: ModelKey, operationId: String): ExecutionEstimate {
     val profile = profiles.profile(key)
-    val load = if (isWarm(key)) 0L else profile.coldLoadMs() ?: 2_000L
-    return load + (profile.operations[operationId]?.median() ?: 2_000L)
+    val warm = isWarm(key)
+    val operation = profile.operations[operationId]
+    return ExecutionEstimate(
+      warm, if (warm) 0L else profile.coldLoadMs(), operation?.median(), operation?.recentTotalMs?.size ?: 0,
+    )
   }
 
-  private suspend fun problemWith(plugin: RuntimePlugin, bundle: VerifiedBundle, query: RouteQuery): String? {
+  private suspend fun problemWith(
+    plugin: RuntimePlugin,
+    bundle: VerifiedBundle,
+    query: RouteQuery,
+    estimate: ExecutionEstimate,
+  ): String? {
     val key = ModelKey(plugin.pluginId, bundle.digest)
     val location = plugin.location
     val pin = query.pin
@@ -104,7 +134,7 @@ class ProviderResolver(
       bundle.digest in retired -> "the bundle is being removed"
       key in query.excluded -> "already failed for this request"
       profile.usable == false -> "failed its device probe: ${profile.problem}"
-      isTooSlow(key, query) -> "cannot finish before the deadline"
+      isTooSlow(estimate, query) -> "cannot finish before the deadline"
       else -> {
         val level = if (location == ExecutionLocation.ON_DEVICE) ProbeLevel.STATIC else ProbeLevel.REACHABILITY
         (plugin.probe(bundle, level) as? ProbeVerdict.Fail)?.reason
@@ -113,9 +143,9 @@ class ProviderResolver(
   }
 
   /** Uses measurements only. A model that never ran is allowed to try. */
-  private fun isTooSlow(key: ModelKey, query: RouteQuery): Boolean {
+  private fun isTooSlow(estimate: ExecutionEstimate, query: RouteQuery): Boolean {
     val deadline = query.deadlineMs ?: return false
-    val median = profiles.profile(key).operations[query.operationId]?.median() ?: return false
+    val median = estimate.totalMs ?: estimate.runMs ?: return false
     return clock.nowMs() + median > deadline
   }
 }
