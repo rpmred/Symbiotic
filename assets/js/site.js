@@ -128,7 +128,7 @@
       }
     });
     window.addEventListener('resize', () => {
-      if (window.innerWidth > 1180 && !menuPanel.hidden) setMenu(false);
+      if (window.innerWidth > 1240 && !menuPanel.hidden) setMenu(false);
     });
   }
 
@@ -214,15 +214,25 @@
 
   $$('[data-copy]').forEach((button) => {
     const defaultLabel = button.textContent.trim();
+    const copiedLabel = button.dataset.copyLabel || 'Copied';
+    const failLabel = button.dataset.copyFail || 'Copy failed — select below';
     let resetTimer = null;
+    const paint = (label, isError, delay) => {
+      button.textContent = label;
+      button.classList.toggle('is-error', isError);
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        button.textContent = defaultLabel;
+        button.classList.remove('is-error');
+      }, delay);
+    };
     button.addEventListener('click', async () => {
       try {
         await copyText(button.dataset.copy || '');
-        button.textContent = button.dataset.copyLabel || 'Copied';
-        window.clearTimeout(resetTimer);
-        resetTimer = window.setTimeout(() => { button.textContent = defaultLabel; }, 2400);
+        paint(copiedLabel, false, 2400);
         announce('Build command copied');
       } catch (error) {
+        paint(failLabel, true, 3600);
         announce('Copy failed. Select the command in the terminal below instead.');
       }
     });
