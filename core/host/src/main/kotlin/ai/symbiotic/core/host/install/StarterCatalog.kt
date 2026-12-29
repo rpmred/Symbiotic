@@ -13,6 +13,7 @@ import ai.symbiotic.core.spi.SmokeCheck
 /** Reviewed bundles. Each URL names an immutable revision, and each digest was read from that revision. */
 object StarterCatalog {
   const val LITERT_LM_PLUGIN = "litert-lm"
+  const val LITERT_LM_GPU_PLUGIN = "litert-lm.gpu"
   const val LLAMA_CPP_PLUGIN = "llama.cpp"
   const val SCENES_PLUGIN = "litert.scenes"
 
@@ -27,7 +28,7 @@ object StarterCatalog {
     version = "8d42ab5f",
     family = "qwen3",
     operations = setOf(GenerateText.id),
-    pluginIds = setOf(LITERT_LM_PLUGIN),
+    pluginIds = setOf(LITERT_LM_PLUGIN, LITERT_LM_GPU_PLUGIN),
     files = listOf(
       BundleFile(
         role = FileRole.WEIGHTS,

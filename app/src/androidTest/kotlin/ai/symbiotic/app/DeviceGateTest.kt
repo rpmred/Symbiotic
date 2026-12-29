@@ -13,6 +13,7 @@ import ai.symbiotic.core.contracts.mesh.DetectScenes
 import ai.symbiotic.core.contracts.mesh.DetectScenesInput
 import ai.symbiotic.core.contracts.mesh.Digest
 import ai.symbiotic.core.contracts.mesh.ExecutionLocation
+import ai.symbiotic.core.contracts.mesh.FailureCode
 import ai.symbiotic.core.contracts.mesh.GenerateText
 import ai.symbiotic.core.contracts.mesh.GenerateTextInput
 import ai.symbiotic.core.contracts.mesh.GenerateTextOutput
@@ -98,6 +99,7 @@ import org.junit.runners.MethodSorters
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class DeviceGateTest {
+  @get:org.junit.Rule val proofPower = MeshProofPower()
   private val app: SymbioticApplication = ApplicationProvider.getApplicationContext()
   private val container get() = app.container
   private val host get() = container.host
@@ -196,7 +198,7 @@ class DeviceGateTest {
         val (text, receipt) = ask(model, question)
         assertTrue(text, answer in text.lowercase())
         assertEquals(ExecutionLocation.ON_DEVICE, receipt.location)
-        assertEquals(model.pluginIds.single(), receipt.pluginId)
+        assertTrue(receipt.pluginId in model.pluginIds)
         assertNotNull(receipt.firstDeltaMs)
       }
     } finally {
@@ -226,9 +228,8 @@ class DeviceGateTest {
   fun gate4d_aMissingPinnedModelFailsVisibly() = gate(2) {
     val options = RequestOptions("gate-test", UUID.randomUUID().toString(), modelPin = ModelPin(Digest.of("no such model")))
     val input = GenerateTextInput(listOf(ChatMessage(ChatRole.USER, "Say hello.")))
-    val problem = runCatching { host.submit(GenerateText, input, options).orThrow().await().orThrow() }.exceptionOrNull()
-    note("missing pin: ${problem?.message}")
-    assertNotNull(problem)
+    val outcome = host.submit(GenerateText, input, options).orThrow().await()
+    assertEquals(FailureCode.PIN_UNAVAILABLE, (outcome as Outcome.Failed).code)
   }
 
   @Test
@@ -250,11 +251,17 @@ class DeviceGateTest {
   @Test
   fun gate4c_aDeadWorkerDoesNotTakeTheApplicationDown() = gate(5) {
     install(modelA)
-    val job = submit(modelA, "Write a very long story about a lighthouse keeper.", maxTokens = 300)
+    val job = host.submit(GenerateText, GenerateTextInput(
+      listOf(ChatMessage(ChatRole.USER, "Write a very long story about a lighthouse keeper.")),
+      maxOutputTokens = 64, sampling = Sampling.GREEDY,
+    ), RequestOptions("gate-test", UUID.randomUUID().toString(),
+      modelPin = ModelPin(modelA.digest, StarterCatalog.LITERT_LM_PLUGIN))).orThrow()
     job.deltas().first()
     val worker = app.getSystemService(ActivityManager::class.java).runningAppProcesses.first { it.processName.endsWith(":inference") }
     Process.killProcess(worker.pid)
-    note("after the worker died: ${job.await().javaClass.simpleName}")
+    val recovered = job.await().orThrow()
+    assertTrue(recovered.receipt.attempt >= 2)
+    assertTrue(recovered.value.text.isNotBlank())
     ask(modelA, "Say hello.")
   }
 

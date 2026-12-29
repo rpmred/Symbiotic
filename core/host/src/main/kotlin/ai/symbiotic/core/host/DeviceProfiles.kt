@@ -67,6 +67,9 @@ class DeviceProfiles(private val file: File?, private val fingerprint: String) {
   /** Lets a model that failed be tried again, for example after a reinstall. */
   fun forgetVerdict(key: ModelKey) = update(key) { it.copy(usable = null, problem = null) }
 
+  /** Begin a new set of measured trials without carrying over old timings or usability. */
+  fun beginCalibration(key: ModelKey) = update(key) { ModelProfile(key) }
+
   fun recordLoad(key: ModelKey, coldLoadMs: Long) =
     update(key) { it.copy(recentColdLoadMs = (it.recentColdLoadMs + coldLoadMs).takeLast(WINDOW)) }
 

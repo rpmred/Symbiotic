@@ -27,7 +27,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.Json
 
 /** Owns LiteRT-LM in its own process. It runs one request at a time and keeps no conversation. */
-class LiteRtLmWorkerService : Service() {
+open class LiteRtLmWorkerService : Service() {
+  protected open val gpu = false
   private val executor = Executors.newSingleThreadExecutor()
   private val engines = HashMap<String, Engine>()
   private val lock = Any()
@@ -52,7 +53,7 @@ class LiteRtLmWorkerService : Service() {
         val engine = Engine(
           EngineConfig(
             modelPath = request.modelPath,
-            backend = Backend.CPU(),
+            backend = if (gpu) Backend.GPU() else Backend.CPU(),
             maxNumTokens = request.contextTokens,
             cacheDir = request.cacheDir,
           ),
@@ -60,12 +61,12 @@ class LiteRtLmWorkerService : Service() {
         try {
           engine.initialize()
         } catch (e: Throwable) {
-          engine.close()
+          runCatching { engine.close() }.exceptionOrNull()?.let { e.addSuppressed(it) }
           throw e
         }
         engines[request.modelId] = engine
       }
-      callback.onDone(Json.encodeToString(LoadReply.serializer(), LoadReply("CPU")))
+      callback.onDone(Json.encodeToString(LoadReply.serializer(), LoadReply(if (gpu) "GPU" else "CPU")))
     }
 
     override fun generate(requestJson: String, callback: IWorkerCallback) = run(callback) {
@@ -165,4 +166,9 @@ class LiteRtLmWorkerService : Service() {
       callback.onDone(Json.encodeToString(GenerateReply.serializer(), GenerateReply(pieces.get() >= input.maxOutputTokens)))
     }
   }
+}
+
+/** A failed driver must not take the CPU worker or its resident models down. */
+class LiteRtLmGpuWorkerService : LiteRtLmWorkerService() {
+  override val gpu = true
 }

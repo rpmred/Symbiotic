@@ -12,7 +12,7 @@ A gate passes only on a physical phone, with the installed application and real 
 | 6. Integrations and pressure | untested | untested |
 | 7. Privacy-scoped Mac offload | untested | untested |
 
-## Check pairing and real jobs without opening a screen
+## Run P0 through P3 on a phone and a Mac
 
 Use a phone and Mac on the same Wi-Fi network. Start a local chat server on the Mac with the weights in `$MODEL`. For example, run `llama-server -m "$MODEL" --host 127.0.0.1 --port 8080`. Set `SERIAL` to the phone's ADB serial. Build and install the isolated test app once from the repository root.
 
@@ -31,9 +31,20 @@ With a local Ollama server, supply the matching local weights file and installed
 MESH_VOICE=kokoro-82m scripts/check_paired_mac.sh "$SERIAL" "$WEIGHTS" http://127.0.0.1:11434 qwen2.5-coder:7b
 ```
 
-The check requires an unpaired `ai.symbiotic.app.proof` and grants it local network access where necessary. It uses a temporary peer identity on port 18790 (override with `MAC_PORT`). The phone discovers the Mac, rejects an incorrect code, pairs, rejects code reuse, refuses a device-only prompt and sends a permitted prompt. The script stops the peer between jobs. A fresh Android process must report no provider for a Mac-only job. After restart at the same address the phone must recognise the saved peer, run more jobs and forget the pairing. The JVM suite in `MacPeerTest` separately covers a broken link during streaming and switching Macs with identical weights.
+Run from a clean checkout after building both APKs and the peer. The runner compares the installed proof APK hashes with the local files, grants local network access where necessary and requires an unpaired `ai.symbiotic.app.proof`. The app downloads any missing models. Allow several GB of storage and internet access on first use. A second run verifies cached weights. Nothing pushes models over ADB or clears the regular app. The peer uses a temporary identity on port 18790 (override with `MAC_PORT`).
 
-The Mac writes two announcements. Xybrid downloads the voice (Phonon by default) and Whisper Tiny through its own registry on first use. Both speech stages run on Android. The test saves WAV files and JSON reports in a fresh `build/paired-mac.*` directory. The reports compare observed execution time with recent medians for that runtime, model and operation. An unknown estimate stays null. Queueing and downloads are separate. The speech checks cover audibility, full-scale samples, duration, required words and transcription errors. They cannot establish naturalness or artistic quality. A passing run covers this path only. The full gates below include additional requirements.
+The default run is headless. Some phones freeze instrumentation during screen-off tests despite a partial wake lock. On a dedicated test device, `MESH_RESUME_FROZEN=1` checks the proof app’s Android cgroup every three seconds. If frozen, the runner wakes the screen and brings the proof app forward. This leaves the lock screen and device settings intact. The summary flags these foreground assists. Such runs cannot establish background reliability.
+
+| Check | Evidence required |
+| --- | --- |
+| P0, local lifecycle | Verify file sizes and SHA-256 digests, activate LiteRT-LM → llama.cpp → LiteRT-LM, check three factual answers and receipts, drain idle models. Cancel streaming jobs, kill the CPU worker after output starts, require a successful retry and run again after a memory trim. |
+| P1, pairing and recovery | Discover the Mac, reject a wrong code and code reuse, reject a device-only request and run a permitted one. Kill the peer process after Android sees the first token. Check the failure and offline behavior. Restart the same peer, reopen the same job from a fresh Android process and verify one committed receipt, including duplicate admission. This retries generation from the start. The last speech check forgets the pairing and verifies that the peer is unavailable. |
+| P2, measured placement | Clear prior calibration for the proof workload. Run three pinned 192-token requests per candidate on LiteRT CPU, LiteRT GPU, llama.cpp and the Mac. GPU auto-selection requires successful measurements. A GPU failure is reported separately and excludes that candidate. With the default temporarily cleared, allow both locations and remove all pins. Require the predicted fastest eligible phone provider, then require a real Mac receipt before a deadline between the cold estimates. Without a measured offload window the check fails. |
+| P3, asset quality and latency | Generate four short announcements on the Mac. Synthesize them on Android with Phonon or Kokoro and transcribe with Whisper Tiny. Recompute WAV digests and audio metrics on the host. Require distinct clips and jobs, the specified facts in the script and transcript, no known conflicting terms, word error rate ≤25%, 1–12 seconds of audio, RMS ≥0.005 and clipping below 0.1%. |
+
+Each run creates a private `build/paired-mac.*` directory with device and build information, instrumentation logs, receipts, WAV files, timings and `summary.json`. Python 3 uses only the standard library. The default performance budget is 30 seconds per announcement, summed across the three receipts including queue and load times. Downloads and work between jobs are excluded. This initial threshold can be regraded with `python3 scripts/verify_mesh.py build/paired-mac.RUN --budget-ms 30000`. Unknown estimates stay null. The host checks the transcript produced by Android and cannot judge voice naturalness, artistic quality or every factual error.
+
+A successful run covers only these scenarios. The seven broader gates above have additional requirements. CI runs the verifier tests and host tests. The live P0–P3 run needs the phone and model server.
 
 ## Run the gates
 

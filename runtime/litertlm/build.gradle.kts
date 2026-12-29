@@ -34,7 +34,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.litertlm.android) {
-    // Only the CPU backend is used. The GPU artifact also brings a second copy of the LiteRT classes.
+    // Use the accelerator below without pulling in a second copy of the LiteRT Java classes.
     exclude(group = "com.google.ai.edge.litert", module = "litert-gpu")
   }
+  implementation(libs.litert.gpu) { isTransitive = false }
 }

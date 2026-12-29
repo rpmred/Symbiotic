@@ -24,6 +24,7 @@ import java.util.UUID
 
 /** Opt in with an isolated proof APK and a disposable, unpaired Mac server. */
 class MeshSpeechTest {
+  @get:org.junit.Rule val proofPower = MeshProofPower()
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val app = instrumentation.targetContext.applicationContext as SymbioticApplication
   private val graph = app.container
@@ -49,7 +50,7 @@ class MeshSpeechTest {
     check(graph.pairedMac.peerName == null)
     dir.mkdirs()
     dir.resolve("run").writeText(requireNotNull(args.getString("meshProof")))
-    for (name in listOf("garden.wav", "garden.json", "museum.wav", "museum.json", "peer")) {
+    for (name in listOf("peer", "interrupted", "recovery.json", "placement.json")) {
       val file = dir.resolve(name)
       check(!file.exists() || file.delete())
     }
@@ -83,6 +84,49 @@ class MeshSpeechTest {
     }
   }
 
+  // The runner stops the real peer after the first token. Reuse the same payload and key across processes.
+  private suspend fun streamedJob() = graph.host.submit(
+    GenerateText,
+    GenerateTextInput(listOf(ChatMessage(ChatRole.USER,
+      "Write a long story about an ocean voyage. Use at least five hundred words.")),
+      maxOutputTokens = 384, sampling = Sampling.GREEDY),
+    options(mac).copy(inlineScope = PrivacyScope.PAIRED_PEER_ALLOWED,
+      idempotencyKey = "stream-${args.getString("meshProof")}"),
+  )
+
+  @Test fun losePeerDuringGeneration() = runBlocking {
+    requireSameRun()
+    val job = streamedJob().orThrow()
+    dir.resolve("interrupted").writeText(job.id.value)
+    withTimeout(60_000) {
+      job.deltas().first { it.isNotBlank() }
+      instrumentation.sendStatus(2, android.os.Bundle().apply { putString("stream", "MESH_FIRST_TOKEN") })
+      val outcome = job.await()
+      assertTrue("Expected a lost stream, got $outcome",
+        outcome is Outcome.Failed && outcome.code == FailureCode.PEER_DISCONNECTED)
+      assertFalse(graph.host.milestones(job.id).any { it.state == JobState.COMPLETED })
+    }
+  }
+
+  @Test fun recoverInterruptedJobOnce() = runBlocking {
+    requireSameRun()
+    val job = streamedJob().orThrow()
+    assertEquals(dir.resolve("interrupted").readText(), job.id.value)
+    val result = withTimeout(120_000) { job.await().orThrow() }
+    assertEquals(dir.resolve("peer").readText(), result.receipt.peerId)
+    assertTrue(result.value.text.length > 100)
+    val duplicate = streamedJob() as Admission.Accepted
+    assertTrue(duplicate.attached)
+    assertEquals(result.receipt, duplicate.handle.await().orThrow().receipt)
+    val history = graph.host.milestones(job.id)
+    assertTrue(history.any { it.state == JobState.FAILED })
+    assertEquals(1, history.count { it.state == JobState.COMPLETED })
+    assertTrue(result.receipt.attempt >= 2)
+    dir.resolve("recovery.json").writeText(JSONObject(Json.encodeToString(result.receipt))
+      .put("run", args.getString("meshProof")).put("build", BuildConfig.GIT_COMMIT)
+      .put("history", org.json.JSONArray(Json.encodeToString(history))).toString(2))
+  }
+
   @Test fun unavailableMacFailsWithoutLocalFallback() = runBlocking {
     requireSameRun()
     assertNotNull(graph.pairedMac.peerName)
@@ -99,7 +143,10 @@ class MeshSpeechTest {
           assertEquals(dir.resolve("peer").readText(), remoteJob().orThrow().receipt.peerId)
           graph.xybridAdapter.downloadModel(voice)
           graph.xybridAdapter.downloadModel("whisper-tiny-ggml")
-          val checks = listOf("garden", "museum").map { announcement(it) }
+          val checks = listOf(
+            "garden" to "open today", "museum" to "closed tomorrow",
+            "train" to "arrives early", "ferry" to "leaves tonight",
+          ).map { (subject, facts) -> announcement(subject, facts) }
           assertTrue("See files/mesh-speech for measurements", checks.all { it })
         }
       }
@@ -123,17 +170,17 @@ class MeshSpeechTest {
     graph.host.submit(GenerateText, prompt("park"), allowed).orThrow().await()
   }
 
-  private fun prompt(place: String) = GenerateTextInput(
+  private fun prompt(place: String, facts: String = "open today") = GenerateTextInput(
     listOf(ChatMessage(ChatRole.USER,
-      "Write a friendly public announcement saying the $place is open today. " +
-        "Use the exact words $place, open and today. Return only one short plain sentence.")),
+      "Make a public announcement about the ${if (place == "ferry") "island ferry" else place}. The news is: $facts. " +
+        "Include the exact noun $place and the phrase $facts. Write one short English sentence. Use only these facts. Never add names or details.")),
     maxOutputTokens = 48, sampling = Sampling.GREEDY,
   )
 
   private fun options(location: ExecutionLocation) =
     RequestOptions("mesh-speech-test", UUID.randomUUID().toString(), allowedLocations = listOf(location))
 
-  private suspend fun announcement(place: String): Boolean {
+  private suspend fun announcement(place: String, facts: String): Boolean {
     val report = JSONObject().put("buildCommit", BuildConfig.GIT_COMMIT).put("voice", voice)
     val owner = UUID.randomUUID().toString()
 
@@ -159,10 +206,11 @@ class MeshSpeechTest {
     }
 
     try {
-      val script = run(GenerateText, prompt(place), mac).text.trim()
-      report.put("script", script)
+      val script = run(GenerateText, prompt(place, facts), mac).text.trim()
+      report.put("script", script).put("run", args.getString("meshProof"))
       val speech = run(Synthesize, SynthesizeInput(script), phone, voice)
       val wav = graph.artifacts.readBytes(speech.audio)
+      report.put("wavSha256", Digest.of(wav).sha256Hex)
       dir.resolve("$place.wav").writeBytes(wav)
       val audio = requireNotNull(WavAudio.decode(wav))
       val samples = ShortArray(audio.pcm16.size / 2)
@@ -173,7 +221,7 @@ class MeshSpeechTest {
       )
       val heard = run(Transcribe, TranscribeInput(ref), phone, "whisper-tiny-ggml").text
       report.put("transcript", heard)
-      val quality = measureSpeech(audio, script, heard, listOf(place, "open", "today"))
+      val quality = measureSpeech(audio, script, heard, listOf(place) + facts.split(" "))
       report.put("quality", JSONObject(Json.encodeToString(quality)))
       val passed = quality.missingWords.isEmpty() && quality.wordErrorRate <= 0.25 &&
         quality.rms >= 0.005 && quality.fullScaleFraction < 0.001 && quality.durationMs in 1_000..12_000
@@ -186,6 +234,7 @@ class MeshSpeechTest {
   }
 
   private fun timing(provider: Provider, receipt: Receipt) = JSONObject()
+    .put("job", receipt.jobId.value)
     .put("location", receipt.location.name)
     .put("runtime", receipt.pluginId)
     .put("backend", receipt.actualBackend)
@@ -193,5 +242,6 @@ class MeshSpeechTest {
     .put("samples", provider.estimate.runSamples)
     .put("estimatedMs", provider.estimate.totalMs ?: JSONObject.NULL)
     .put("actualMs", receipt.totalMs)
+    .put("warm", receipt.warmStart)
     .put("queueMs", receipt.queueWaitMs)
 }

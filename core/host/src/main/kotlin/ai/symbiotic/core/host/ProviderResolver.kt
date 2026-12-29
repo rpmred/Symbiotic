@@ -134,6 +134,9 @@ class ProviderResolver(
       bundle.digest in retired -> "the bundle is being removed"
       key in query.excluded -> "already failed for this request"
       profile.usable == false -> "failed its device probe: ${profile.problem}"
+      plugin.requiresCalibration && pin?.pluginId != plugin.pluginId &&
+        (profile.usable != true || estimate.totalMs == null || estimate.runSamples < 2) ->
+        "needs two successful measured trials on this device"
       isTooSlow(estimate, query) -> "cannot finish before the deadline"
       else -> {
         val level = if (location == ExecutionLocation.ON_DEVICE) ProbeLevel.STATIC else ProbeLevel.REACHABILITY

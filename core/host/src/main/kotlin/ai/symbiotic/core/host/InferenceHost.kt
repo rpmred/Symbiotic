@@ -173,7 +173,7 @@ class InferenceHost(
 
       // A job that ended without a result is reopened under its own id, keeping its history.
       val id = existing?.id ?: JobId(UUID.randomUUID().toString())
-      val record = JobRecord(id, payload, operation.id, inputJson, options, JobState.ACCEPTED, 0, null)
+      val record = JobRecord(id, payload, operation.id, inputJson, options, JobState.ACCEPTED, existing?.attempt ?: 0, null)
       refs.forEach { artifacts.retain(it, inputOwner(id)) }
       val job = ActiveJob(operation, input, record, refs, effective, bytes)
       running[id] = job
@@ -585,6 +585,10 @@ class InferenceHost(
         residency.forgetPlugin(provider.plugin.pluginId)
       }
       permit.release()
+      if (provider.plugin.requiresCalibration && result is PluginResult.Failed &&
+        result.code in setOf(FailureCode.WORKER_DIED, FailureCode.LOAD_FAILED, FailureCode.EXECUTION_FAILED)) {
+        profiles.recordUnusable(provider.key, result.message)
+      }
       if (result is PluginResult.Failed && result.code == FailureCode.OUT_OF_MEMORY) residency.evictIdle()
       return when (result) {
         is PluginResult.Completed -> commit(provider, done, result, access, grantedAt, firstDeltaAt)

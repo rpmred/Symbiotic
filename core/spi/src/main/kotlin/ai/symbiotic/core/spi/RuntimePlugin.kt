@@ -84,6 +84,9 @@ suspend fun ArtifactAccess.read(ref: ArtifactRef): ByteArray = open(ref).use { i
  */
 interface RuntimePlugin {
   val pluginId: String
+
+  /** Only explicitly pinned trials can run this backend until it has passed on this device. */
+  val requiresCalibration: Boolean get() = false
   val supportedOperations: Set<String>
   val supportedSessions: Set<String> get() = emptySet()
   val location: ExecutionLocation get() = ExecutionLocation.ON_DEVICE

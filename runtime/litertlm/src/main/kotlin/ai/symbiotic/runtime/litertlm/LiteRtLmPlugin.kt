@@ -44,14 +44,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 /** LiteRT-LM behind a worker process that [reap] can kill when the engine does not stop. */
-class LiteRtLmPlugin(private val context: Context, private val device: DeviceInfo) : ReapablePlugin {
+class LiteRtLmPlugin(
+  private val context: Context,
+  private val device: DeviceInfo,
+  private val gpu: Boolean = false,
+) : ReapablePlugin {
   private val mutex = Mutex()
   private var worker: Worker? = null
 
-  override val pluginId = "litert-lm"
+  override val pluginId = if (gpu) "litert-lm.gpu" else "litert-lm"
+  override val requiresCalibration = gpu
   override val supportedOperations = setOf(GenerateText.id)
 
   override suspend fun probe(bundle: VerifiedBundle, level: ProbeLevel): ProbeVerdict {
+    if (gpu && "arm64-v8a" !in device.abis) return ProbeVerdict.Fail("No GPU accelerator for this ABI")
     val manifest = bundle.manifest ?: return ProbeVerdict.Fail("The bundle has no manifest")
     val file = bundle.file(FileRole.WEIGHTS) ?: return ProbeVerdict.Fail("The bundle has no weights")
     val problem = device.problemWith(manifest.constraints)
@@ -65,7 +71,7 @@ class LiteRtLmPlugin(private val context: Context, private val device: DeviceInf
       modelId = modelId,
       modelPath = requireNotNull(bundle.file(FileRole.WEIGHTS)) { "The bundle has no weights" }.path,
       // Compiled caches are named after the model file, so each bundle gets its own directory.
-      cacheDir = File(context.cacheDir, "litert-lm/$modelId").path,
+      cacheDir = File(context.cacheDir, "$pluginId/$modelId").path,
       contextTokens = bundle.manifest?.maxContextTokens ?: 2_048,
     )
     val current = connect()
@@ -102,7 +108,7 @@ class LiteRtLmPlugin(private val context: Context, private val device: DeviceInf
         died.complete(Unit)
       }
     }
-    val intent = Intent(context, LiteRtLmWorkerService::class.java)
+    val intent = Intent(context, if (gpu) LiteRtLmGpuWorkerService::class.java else LiteRtLmWorkerService::class.java)
     val bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
     val service = if (bound) withTimeoutOrNull(BIND_TIMEOUT_MS) { connected.await() } else null
     if (service == null) {

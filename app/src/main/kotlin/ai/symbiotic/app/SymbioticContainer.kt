@@ -129,6 +129,7 @@ class SymbioticContainer(
     journal = SqlJobJournal(AndroidSqlDatabase(appContext, "jobs.db")),
     plugins = listOf(
       LiteRtLmPlugin(appContext, device.info),
+      LiteRtLmPlugin(appContext, device.info, gpu = true),
       LlamaCppPlugin(device.info, device.inferenceThreads, device::llamaCppProblem),
       xybrid,
       systemSpeech,

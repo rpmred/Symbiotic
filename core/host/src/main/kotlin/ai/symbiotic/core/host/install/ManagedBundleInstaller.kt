@@ -278,9 +278,11 @@ class ManagedBundleInstaller(
     response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
 
   private fun readInstalled(dir: File): VerifiedBundle? {
-    val manifest = runCatching {
+    val saved = runCatching {
       Json.decodeFromString(BundleManifest.serializer(), dir.resolve(MANIFEST).readText())
     }.getOrNull() ?: return null
+    // A runtime can be added for identical reviewed weights without another download.
+    val manifest = catalog.firstOrNull { it.digest == saved.digest } ?: saved
     val digest = manifest.digest
     if (dir.name != digest.sha256Hex || manifest.files.any { dir.resolve(it.name).length() != it.byteSize }) return null
     return VerifiedBundle(

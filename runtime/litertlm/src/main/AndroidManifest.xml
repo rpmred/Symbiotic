@@ -8,6 +8,11 @@
             android:exported="false"
             android:process=":inference" />
 
+        <service
+            android:name=".LiteRtLmGpuWorkerService"
+            android:exported="false"
+            android:process=":inference_gpu" />
+
         <uses-native-library
             android:name="libOpenCL.so"
             android:required="false" />

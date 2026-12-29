@@ -82,6 +82,17 @@ class ManagedBundleInstallerTest {
     runCatching { runBlocking { installer.ensureInstalled(manifest.digest) } }.exceptionOrNull()!!
 
   @Test
+  fun aReviewedNewRuntimeCanUseAlreadyVerifiedWeightsWithoutDownloadingAgain() = runBlocking {
+    installer().ensureInstalled(manifest.digest)
+    val updated = manifest.copy(pluginIds = setOf("p", "gpu"))
+    assertEquals(manifest.digest, updated.digest)
+    val restarted = ManagedBundleInstaller(dir, listOf(updated), device, OkHttpClient(), { Long.MAX_VALUE }, { null })
+    restarted.ensureInstalled(updated.digest)
+    assertEquals(updated.pluginIds, restarted.bundles().single().pluginIds)
+    assertEquals(1, requests.size)
+  }
+
+  @Test
   fun anInterruptedDownloadResumesInANewProcess() = runBlocking {
     cutAfter = 100_000
     failure(installer())

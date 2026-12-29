@@ -81,6 +81,49 @@ class InferenceHostTest {
   private fun test(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(20_000, block) }
 
   @Test
+  fun sameWeightsNeedTwoSuccessfulAcceleratorTrialsAndFallBackAfterDriverFailure() = test {
+    val gpu = object : ScriptedPlugin("gpu") { override val requiresCalibration = true }
+    val bundle = bundleFor("cpu").copy(pluginIds = setOf("gpu", "cpu"))
+    val host = host(gpu, ScriptedPlugin("cpu"), inventory = ListInventory(bundle))
+    val key = ModelKey("gpu", bundle.digest)
+    suspend fun routes() = host.explain(
+      GenerateText.id, PrivacyScope.DEVICE_ONLY, listOf(ExecutionLocation.ON_DEVICE),
+    ).providers.map { it.plugin.pluginId }
+
+    repeat(2) { index ->
+      assertEquals(listOf("cpu"), routes())
+      val trial = options("trial-$index").copy(modelPin = ModelPin(bundle.digest, "gpu"))
+      assertEquals("gpu", host.submit(GenerateText, prompt("run"), trial).orThrow().await().orThrow().receipt.pluginId)
+    }
+    assertEquals(listOf("gpu", "cpu"), routes())
+    gpu.handler = { _, _, _ -> PluginResult.Failed(FailureCode.WORKER_DIED, "driver stopped", true) }
+    val job = host.submit(GenerateText, prompt("run"), options("auto")).orThrow()
+    assertEquals("cpu", job.await().orThrow().receipt.pluginId)
+    assertEquals(false, profiles.profile(key).usable)
+    assertEquals(listOf("cpu"), routes())
+    profiles.beginCalibration(key)
+    assertTrue(profiles.profile(key).operations.isEmpty())
+    assertEquals(listOf("cpu"), routes())
+  }
+
+  @Test
+  fun retryOfTheSameFailedJobPreservesAttemptNumbersAndCommitsOnlyOnce() = test {
+    val plugin = ScriptedPlugin("a", handler = { _, _, _ ->
+      PluginResult.Failed(FailureCode.PEER_DISCONNECTED, "lost link", false)
+    })
+    val host = host(plugin)
+    suspend fun submit() = host.submit(GenerateText, prompt("go"), options("same")).orThrow()
+    val failed = submit()
+    assertTrue(failed.await() is Outcome.Failed)
+    plugin.handler = { _, _, _ -> text("ok") }
+    val receipt = submit().await().orThrow().receipt
+    assertEquals(failed.id, receipt.jobId)
+    assertEquals(2, receipt.attempt)
+    assertEquals(receipt, submit().await().orThrow().receipt)
+    assertEquals(1, host.milestones(failed.id).count { it.state == JobState.COMPLETED })
+  }
+
+  @Test
   fun aRequestRunsAndLeavesAnOrderedTrailAndAReceipt() = test {
     val plugin = ScriptedPlugin("a", handler = { p, emit, _ ->
       p.forEach { emit(it.toString()) }
